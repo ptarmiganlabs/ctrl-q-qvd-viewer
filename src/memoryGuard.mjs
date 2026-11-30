@@ -107,6 +107,24 @@ let qvdjsBudget = null;
  */
 
 /**
+ * qvdjs's budget, from the budget a check of a read reports
+ * Since qvdjs 4.1.0 the allowance is net of what the reads in progress hold, and
+ * reservedBytes says how much that is: it is added back, as the budget is the
+ * limit, not what was free when it was asked. qvdjs reports no allowance below 0,
+ * so when the reads in progress hold all of it the limit can't be told from it.
+ * @param {{allowedBytes: number, reservedBytes?: number, safetyFactor: number}} budget -
+ *   The budget half of qvdjs's answer
+ * @returns {{budget: Budget, whole: boolean}} budget: qvdjs's budget, or as much
+ *   of it as could be told; whole: whether it is the whole limit, to remember
+ */
+export function budgetOfCheck({ allowedBytes, reservedBytes = 0, safetyFactor }) {
+  return {
+    budget: { bytes: (allowedBytes + reservedBytes) / safetyFactor, factor: safetyFactor },
+    whole: allowedBytes > 0 || reservedBytes === 0,
+  };
+}
+
+/**
  * Remember qvdjs's budget
  * @param {Budget} budget - As qvdjs reported it
  */

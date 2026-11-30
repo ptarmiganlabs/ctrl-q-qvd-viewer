@@ -110,6 +110,43 @@ suite("Memory Guard Test Suite", () => {
     assert.ok(budget.bytes > 64 * 1024 * 1024);
   });
 
+  test("The budget is qvdjs's whole limit, whatever other reads hold when it is asked", () => {
+    // qvdjs 4.0 reports no reservations
+    assert.deepStrictEqual(guard.budgetOfCheck({ allowedBytes: 3.2e9, safetyFactor: 0.8 }), {
+      budget: { bytes: 4e9, factor: 0.8 },
+      whole: true,
+    });
+    // qvdjs 4.1 takes what the reads in progress hold off the allowance, and says how much
+    assert.deepStrictEqual(guard.budgetOfCheck({ allowedBytes: 2.2e9, reservedBytes: 1e9, safetyFactor: 0.8 }), {
+      budget: { bytes: 4e9, factor: 0.8 },
+      whole: true,
+    });
+  });
+
+  test("A budget the reads in progress hold all of isn't the whole limit, so it isn't remembered", () => {
+    // qvdjs reports no allowance below 0, so the limit can't be told from it
+    const { whole } = guard.budgetOfCheck({ allowedBytes: 0, reservedBytes: 5e9, safetyFactor: 0.8 });
+    assert.strictEqual(whole, false);
+  });
+
+  test("A file open for paging doesn't make the budget smaller", async () => {
+    const dir = path.dirname(colors);
+    const ask = async () =>
+      (await QvdDataFrame.checkRead(colors, { allowedDir: dir, maxRows: 1, fields: ["id"] })).budget;
+    const alone = await ask();
+    const file = await QvdDataFrame.open(inventoryParts, { allowedDir: dir });
+    try {
+      await file.rows({ offset: 0, limit: 1000 });
+      const beside = await ask();
+      // qvdjs holds the open file's decoded columns, and takes them off what it allows
+      assert.ok(beside.reservedBytes > 0);
+      assert.ok(beside.allowedBytes < alone.allowedBytes);
+      assert.deepStrictEqual(guard.budgetOfCheck(beside).budget, guard.budgetOfCheck(alone).budget);
+    } finally {
+      await file.close();
+    }
+  });
+
   test("The costs cover what was measured, with room to spare", () => {
     // Reading every row of the taxi file needed 5.8 bytes per cell beyond qvdjs's estimate
     assert.ok(guard.CONVERSION_BYTES_PER_CELL >= 5.8 * 2);

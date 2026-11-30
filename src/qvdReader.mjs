@@ -10,6 +10,7 @@ import {
   HELD_BYTES_PER_DATE,
   bookHeap,
   bookedBytes,
+  budgetOfCheck,
   dateValueBytes,
   describeCallerRefusal,
   describeReadRefusal,
@@ -181,7 +182,8 @@ export async function headerOf(filePath, realFilePath, allowedDir, signal) {
 /**
  * qvdjs's budget: asked once, since neither the heap limit nor a container's
  * memory limit changes. A read of one row of the file's smallest field makes
- * qvdjs report it, walking no more than that field's symbols.
+ * qvdjs report it, walking no more than that field's symbols. It is asked again
+ * next time if the reads in progress held all of it, as then only part of it shows.
  * @param {string} filePath - Path to the QVD file
  * @param {string} allowedDir - The directory qvdjs may read in
  * @param {Header} header - The file's header
@@ -201,8 +203,10 @@ export async function budgetFor(filePath, allowedDir, header, signal) {
     fields: [smallest.name],
     signal,
   });
-  const found = { bytes: budget.allowedBytes / budget.safetyFactor, factor: budget.safetyFactor };
-  rememberBudget(found);
+  const { budget: found, whole } = budgetOfCheck(budget);
+  if (whole) {
+    rememberBudget(found);
+  }
   return found;
 }
 
