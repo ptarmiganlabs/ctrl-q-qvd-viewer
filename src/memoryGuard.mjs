@@ -377,6 +377,8 @@ export function describeExportRefusal(formatLabel, rows, neededBytes, leftBytes,
  *   caller builds from them is what doesn't
  * @property {number} neededBytes - Heap the caller said it builds from the rows
  * @property {number} leftBytes - Heap left for that once the rows are read, when forCaller
+ * @property {boolean} othersHold - Whether what other reads in progress hold is why:
+ *   the read fits once they finish
  */
 
 /**
@@ -423,8 +425,28 @@ export function memoryRefusalOf(error) {
     forCaller: pricing.forCaller === true,
     neededBytes: Number(pricing.neededBytes) || 0,
     leftBytes: Number(pricing.leftBytes) || 0,
+    // qvdjs 4.1 counts the reads in progress against each other, and says when they are why
+    othersHold: context.reservationsAreTheReason === true,
   };
 }
+
+/**
+ * Whether a read qvdjs's check refused would fit if no other read were in progress
+ * The check's answer doesn't say, as the error qvdjs throws does: what the reads in
+ * progress hold of its allowance is added back to it instead.
+ * @param {object} check - qvdjs's check of the read
+ * @param {number} neededBytes - What the read needs
+ * @returns {boolean} Whether the read fits once the others finish
+ */
+export function othersHoldFor(check, neededBytes) {
+  const allowedBytes = Number(check?.budget?.allowedBytes);
+  const reservedBytes = Number(check?.budget?.reservedBytes) || 0;
+  return check?.fits === false && reservedBytes > 0 && neededBytes <= allowedBytes + reservedBytes;
+}
+
+// What a user can do when other reads hold the memory a read needs
+const WAIT_FOR_OTHERS =
+  "doesn't fit while an export, profiling or another read in this window holds memory. It fits once that has finished.";
 
 /**
  * Say why a read was refused for memory, in terms a VS Code user can act on
@@ -442,6 +464,9 @@ export function describeReadRefusal(refusal, { offerRows = true } = {}) {
     refusal.rows >= refusal.totalRows
       ? `Reading all ${count(refusal.totalRows)} rows of this QVD`
       : `Reading ${count(refusal.rows)} of this QVD's ${count(refusal.totalRows)} rows`;
+  if (refusal.othersHold) {
+    return `${what} ${WAIT_FOR_OTHERS}`;
+  }
   // qvdjs's row count is for the budget this read was given, so it fits. When
   // there is none, the budget may be gone to rows other reads hold, or to the
   // file's distinct values: neither is known here, so neither is named
@@ -456,15 +481,18 @@ export function describeReadRefusal(refusal, { offerRows = true } = {}) {
 
 /**
  * Say why a page of the viewer's grid was refused for memory
- * @param {{offset: number, rows: number, neededBytes: number, leftBytes: number}} page -
+ * @param {{offset: number, rows: number, neededBytes: number, leftBytes: number, othersHold?: boolean}} page -
  *   offset: the page's first row, counted from 0; rows: its rows; neededBytes: what
  *   showing it needs, the columns the file's open copy holds included; leftBytes: what
- *   is left for that
+ *   is left for that; othersHold: whether it fits once the other reads in progress finish
  * @returns {string} The message
  */
-export function describePageRefusal({ offset, rows, neededBytes, leftBytes }) {
+export function describePageRefusal({ offset, rows, neededBytes, leftBytes, othersHold = false }) {
   const first = (offset + 1).toLocaleString();
   const last = (offset + rows).toLocaleString();
+  if (othersHold) {
+    return `Showing rows ${first} to ${last} ${WAIT_FOR_OTHERS}`;
+  }
   return (
     `Showing rows ${first} to ${last} needs about ${size(neededBytes)} of memory, and about ` +
     `${size(leftBytes)} is left in what VS Code gives its extensions.`
@@ -507,5 +535,5 @@ export function describeMemoryRefusal(error) {
   if (!refusal) {
     return null;
   }
-  return refusal.forCaller ? describeCallerRefusal(refusal) : describeReadRefusal(refusal);
+  return refusal.forCaller && !refusal.othersHold ? describeCallerRefusal(refusal) : describeReadRefusal(refusal);
 }

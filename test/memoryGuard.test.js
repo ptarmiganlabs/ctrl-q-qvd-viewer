@@ -147,6 +147,39 @@ suite("Memory Guard Test Suite", () => {
     }
   });
 
+  test("A read refused for what other reads hold says it fits once they finish", () => {
+    const error = Object.assign(new Error("Insufficient memory"), {
+      name: "QvdValidationError",
+      context: { reason: "memory", maxRows: 100, totalRows: 1000, reservationsAreTheReason: true },
+      pricing: { forCaller: true, neededBytes: 1e6, leftBytes: 0 },
+    });
+    const refusal = guard.memoryRefusalOf(error);
+    assert.strictEqual(refusal.othersHold, true);
+    const message = guard.describeMemoryRefusal(error);
+    assert.ok(message.startsWith("Reading 100 of this QVD's 1,000 rows doesn't fit while an export"), message);
+    assert.ok(message.endsWith("It fits once that has finished."), message);
+    // Without the flag, the same refusal is about what the caller builds
+    delete error.context.reservationsAreTheReason;
+    assert.strictEqual(guard.memoryRefusalOf(error).othersHold, false);
+    assert.ok(guard.describeMemoryRefusal(error).startsWith("Reading the rows fits"));
+  });
+
+  test("A page check refused only for what other reads hold is told from its answer", () => {
+    const check = { fits: false, budget: { allowedBytes: 1e6, reservedBytes: 5e6 } };
+    // Fits the 6 MB qvdjs allows with nothing else in progress
+    assert.strictEqual(guard.othersHoldFor(check, 3e6), true);
+    // Doesn't fit even then
+    assert.strictEqual(guard.othersHoldFor(check, 7e6), false);
+    // Nothing held by others, or not refused by qvdjs at all
+    assert.strictEqual(guard.othersHoldFor({ ...check, budget: { allowedBytes: 1e6, reservedBytes: 0 } }, 3e6), false);
+    assert.strictEqual(guard.othersHoldFor({ ...check, fits: true }, 3e6), false);
+    assert.strictEqual(
+      guard.describePageRefusal({ offset: 0, rows: 1000, neededBytes: 3e6, leftBytes: 1e6, othersHold: true }),
+      "Showing rows 1 to 1,000 doesn't fit while an export, profiling or another read in this window holds memory. " +
+        "It fits once that has finished."
+    );
+  });
+
   test("The costs cover what was measured, with room to spare", () => {
     // Reading every row of the taxi file needed 5.8 bytes per cell beyond qvdjs's estimate
     assert.ok(guard.CONVERSION_BYTES_PER_CELL >= 5.8 * 2);

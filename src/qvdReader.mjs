@@ -321,7 +321,7 @@ export function failedRead(error) {
     // A page, or a search or sort, of the viewer's grid, whose refusal says what was asked, and what is left
     message = error.message;
   } else if (refusal) {
-    message = refusal.forCaller ? describeCallerRefusal(refusal) : describeReadRefusal(refusal);
+    message = refusal.forCaller && !refusal.othersHold ? describeCallerRefusal(refusal) : describeReadRefusal(refusal);
   } else {
     message = error?.message ?? String(error);
   }
