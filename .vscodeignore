@@ -18,6 +18,11 @@ docs/**
 README.md
 vsc-extension-quickstart.md
 
+# Media the extension doesn't load: it uses only the logos
+media/screenshot/**
+media/*.ico
+media/README.md
+
 # Build and configuration files
 esbuild.js
 tsconfig.json
