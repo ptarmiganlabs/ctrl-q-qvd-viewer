@@ -11,7 +11,13 @@ import {
   takeColumnDate,
   takeColumnValue,
 } from "./exporters/columnTypes.mjs";
-import { CELLS_PER_YIELD, nextTurn, requireChunkRows } from "./memoryGuard.mjs";
+import {
+  CELLS_PER_YIELD,
+  describeReadRefusal,
+  memoryRefusalOf,
+  nextTurn,
+  requireChunkRows,
+} from "./memoryGuard.mjs";
 import { fileVersion, headerOf } from "./qvdReader.mjs";
 
 /**
@@ -143,7 +149,10 @@ function readFailure(error) {
   if (error?.name === "AbortError" || error?.name === "QvdChangedError") {
     return error;
   }
-  return Object.assign(new Error(`Failed to read QVD for export: ${error?.message ?? error}`, { cause: error }), {
+  // Refused only for what other reads hold: say to wait, not qvdjs's figures
+  const refusal = memoryRefusalOf(error);
+  const why = refusal?.othersHold ? describeReadRefusal(refusal, { offerRows: false }) : (error?.message ?? error);
+  return Object.assign(new Error(`Failed to read QVD for export: ${why}`, { cause: error }), {
     readFailure: true,
   });
 }

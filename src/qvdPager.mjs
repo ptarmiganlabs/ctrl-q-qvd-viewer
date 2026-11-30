@@ -3,7 +3,14 @@ import { realpath } from "fs/promises";
 import { dirname } from "path";
 import { toCellValue } from "./cellValue.mjs";
 import { budgetFor, fileVersion, headerOf, readLanes, requireCount } from "./qvdReader.mjs";
-import { bookHeap, bookedBytes, describePageRefusal, describeViewRefusal, tryBookHeap } from "./memoryGuard.mjs";
+import {
+  bookHeap,
+  bookedBytes,
+  describePageRefusal,
+  describeViewRefusal,
+  othersHoldFor,
+  tryBookHeap,
+} from "./memoryGuard.mjs";
 import { SCAN_PEAK_BYTES } from "./columnScan.mjs";
 import { searchHeapBytes, searchRows } from "./viewSearch.mjs";
 import { sortHeapBytes, sortRows } from "./viewSort.mjs";
@@ -162,14 +169,21 @@ function heapNeeded(check) {
 
 /**
  * The refusal of a page that doesn't fit in the memory left, as the memory guard reads one
- * @param {{offset: number, rows: number, totalRows: number, neededBytes: number, leftBytes: number}} page - The page
+ * @param {{offset: number, rows: number, totalRows: number, neededBytes: number, leftBytes: number,
+ *   othersHold?: boolean}} page - The page; othersHold: whether it fits once the other reads in progress finish
  * @returns {Error} A QvdValidationError with context.reason "memory"
  */
-function pageRefusal({ offset, rows, totalRows, neededBytes, leftBytes }) {
-  return Object.assign(new Error(describePageRefusal({ offset, rows, neededBytes, leftBytes })), {
+function pageRefusal({ offset, rows, totalRows, neededBytes, leftBytes, othersHold = false }) {
+  return Object.assign(new Error(describePageRefusal({ offset, rows, neededBytes, leftBytes, othersHold })), {
     name: "QvdValidationError",
-    context: { reason: "memory", maxRows: rows, totalRows, recommendedMaxRows: 0 },
-    page: { offset, rows, neededBytes, leftBytes },
+    context: {
+      reason: "memory",
+      maxRows: rows,
+      totalRows,
+      recommendedMaxRows: 0,
+      reservationsAreTheReason: othersHold,
+    },
+    page: { offset, rows, neededBytes, leftBytes, othersHold },
   });
 }
 
@@ -514,7 +528,12 @@ export class Pager {
       // Refused by qvdjs's own budget, what is left is what it allows
       const allowedBytes = check.fits === false ? Number(check.budget?.allowedBytes) : NaN;
       const left = Number.isFinite(allowedBytes) ? Math.min(leftBytes, allowedBytes) : leftBytes;
-      throw pageRefusal({ ...page, neededBytes, leftBytes: Math.max(0, left) });
+      throw pageRefusal({
+        ...page,
+        neededBytes,
+        leftBytes: Math.max(0, left),
+        othersHold: othersHoldFor(check, neededBytes),
+      });
     }
   }
 

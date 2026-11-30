@@ -436,6 +436,29 @@ suite("Read Failure Test Suite", () => {
     assert.ok(!said.includes("limit parameter") && !said.includes("max-old-space-size"));
   });
 
+  test("A page refused for what other reads hold says to wait for them, and still offers Retry", () => {
+    const page = { offset: 0, rows: 1000, neededBytes: 2 ** 20, leftBytes: 0, othersHold: true };
+    const refused = {
+      error: guard.describePageRefusal(page),
+      errorName: "QvdValidationError",
+      errorReason: "memory",
+      refusal: {
+        rows: 1000,
+        totalRows: 30000000,
+        fitRows: 0,
+        forCaller: false,
+        neededBytes: 0,
+        leftBytes: 0,
+        othersHold: true,
+      },
+    };
+
+    const failure = describeReadFailure(refused, { filePath: "/data/huge.qvd" });
+    assert.strictEqual(failure.title, "Other work is using the memory these rows need");
+    assert.ok(failure.summary.endsWith("It fits once that has finished."), failure.summary);
+    assert.ok(failure.actions.some((action) => action.command === "retry"));
+  });
+
   test("An option refusal names pageSize only for a page's rows", () => {
     const refused = (errorOption) => ({
       error: `${errorOption} must be a number of 0 or more, not -1`,

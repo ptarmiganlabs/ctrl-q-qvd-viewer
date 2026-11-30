@@ -172,7 +172,11 @@ function failure(kind, { title, summary, advice, detail, dataOnly = false, actio
 function memoryFailure(result) {
   const refusal = result.refusal ?? null;
   return failure("memory", {
-    title: refusal?.forCaller ? "Not enough memory for this" : "Not enough memory to show these rows",
+    title: refusal?.othersHold
+      ? "Other work is using the memory these rows need"
+      : refusal?.forCaller
+        ? "Not enough memory for this"
+        : "Not enough memory to show these rows",
     summary: String(result.error ?? "The read needs more memory than VS Code gives its extensions."),
     advice: [
       "Other QVD tabs, and exports and profiling running now, use the same memory. Close the tabs " +
