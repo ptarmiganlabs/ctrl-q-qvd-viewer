@@ -94,6 +94,9 @@ export function nextTurn() {
 
 // Heap booked by rows callers still hold
 let booked = 0;
+// The bookings still held, by the number each was given when it was made
+const bookings = new Map();
+let lastBooking = 0;
 // Rows a caller drops without releasing them are let go when they are collected
 const unreleased = new FinalizationRegistry((release) => release());
 // qvdjs's budget, once a read has asked it: the heap limit and any container limit don't change
@@ -149,6 +152,32 @@ export function bookedBytes() {
 }
 
 /**
+ * Where the bookings made from now on begin, for bookedSince()
+ * @returns {number} The mark
+ */
+export function bookingMark() {
+  return lastBooking;
+}
+
+/**
+ * Heap booked since a mark and still held
+ * A booking made before the mark doesn't count, even when it is let go meanwhile, as
+ * rows another caller dropped are once they are collected: whatever a caller does
+ * after taking the mark is all that moves it.
+ * @param {number} mark - As bookingMark() gave it
+ * @returns {number} Bytes
+ */
+export function bookedSince(mark) {
+  let bytes = 0;
+  for (const [number, booking] of bookings) {
+    if (number > mark) {
+      bytes += booking;
+    }
+  }
+  return bytes;
+}
+
+/**
  * Book heap for rows a caller holds, until release() is called or the rows are collected
  * @param {number} bytes - Heap to book
  * @param {object} [rows] - The rows, so that dropping them releases the booking too
@@ -157,10 +186,13 @@ export function bookedBytes() {
 export function bookHeap(bytes, rows) {
   let released = false;
   booked += bytes;
+  const number = ++lastBooking;
+  bookings.set(number, bytes);
   const release = () => {
     if (!released) {
       released = true;
       booked -= bytes;
+      bookings.delete(number);
       unreleased.unregister(release);
     }
   };

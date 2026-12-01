@@ -269,6 +269,20 @@ suite("Memory Guard Test Suite", () => {
     assert.strictEqual(guard.bookedBytes(), before);
   });
 
+  test("What is booked since a mark doesn't move when an earlier booking is let go", () => {
+    const earlier = guard.bookHeap(500);
+    const mark = guard.bookingMark();
+    assert.strictEqual(guard.bookedSince(mark), 0);
+    const later = guard.bookHeap(1000);
+    assert.strictEqual(guard.bookedSince(mark), 1000);
+    // As rows another caller dropped are let go once they are collected
+    earlier();
+    assert.strictEqual(guard.bookedSince(mark), 1000);
+    later();
+    later();
+    assert.strictEqual(guard.bookedSince(mark), 0);
+  });
+
   test("Work that doesn't fit in the budget left isn't booked", () => {
     const budget = { bytes: 1e9, factor: 0.8 };
     const before = guard.bookedBytes();

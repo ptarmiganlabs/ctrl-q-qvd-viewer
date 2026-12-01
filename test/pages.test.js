@@ -150,12 +150,12 @@ suite("Page Test Suite", () => {
   });
 
   test("Closing a pager lets its memory go, and gives up its later pages", async () => {
-    const before = guard.bookedBytes();
+    const mark = guard.bookingMark();
     const pager = await openPager(inventoryParts);
     await pager.page({ offset: 0, limit: 100 });
-    assert.ok(guard.bookedBytes() > before, "an open file's values are booked");
+    assert.ok(guard.bookedSince(mark) > 0, "an open file's values are booked");
     await pager.close();
-    assert.ok(Math.abs(guard.bookedBytes() - before) < 1, "and let go once it is closed");
+    assert.strictEqual(guard.bookedSince(mark), 0, "and let go once it is closed");
     assert.strictEqual(pager.closed, true);
     await assert.rejects(pager.page({ offset: 0, limit: 100 }), { name: "AbortError" });
     // Closing it again does nothing
@@ -163,7 +163,7 @@ suite("Page Test Suite", () => {
   });
 
   test("A page given up before its turn is an AbortError, and holds nothing", async () => {
-    const before = guard.bookedBytes();
+    const mark = guard.bookingMark();
     const pager = await openPager(colors);
     const given = new AbortController();
     given.abort();
@@ -173,7 +173,7 @@ suite("Page Test Suite", () => {
     } finally {
       await pager.close();
     }
-    assert.ok(Math.abs(guard.bookedBytes() - before) < 1);
+    assert.strictEqual(guard.bookedSince(mark), 0);
   });
 
   test("A file rewritten since it was opened is found changed, not read under its old header", async () => {
@@ -329,21 +329,20 @@ suite("Page Test Suite", () => {
   });
 
   test("A tab that isn't shown lets go of what its open file holds, and its next page reads it again", async () => {
-    const before = guard.bookedBytes();
+    const mark = guard.bookingMark();
     const messages = [];
     const pages = createPageServer({ filePath: inventoryParts, webview: recordingWebview(messages) });
     try {
       await pages.servePage({ requestId: 1, offset: 0, limit: 100 });
-      assert.ok(guard.bookedBytes() > before);
+      assert.ok(guard.bookedSince(mark) > 0);
       await pages.rest();
-      // At most what was booked before: rows other tests dropped may be let go meanwhile
-      assert.ok(guard.bookedBytes() <= before + 1, "nothing is booked while it rests");
+      assert.strictEqual(guard.bookedSince(mark), 0, "nothing is booked while it rests");
       await pages.servePage({ requestId: 2, offset: 290000, limit: 100 });
       assert.deepStrictEqual(messages.at(-1).rows, rows.inventoryParts.slice(290000, 290100));
     } finally {
       await pages.close();
     }
-    assert.ok(guard.bookedBytes() <= before + 1, "nothing is booked once it is closed");
+    assert.strictEqual(guard.bookedSince(mark), 0, "nothing is booked once it is closed");
   });
 
   test("Pages of one pager run one at a time, even past the read queue's grace for one given up", async () => {

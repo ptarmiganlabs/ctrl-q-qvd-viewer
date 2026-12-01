@@ -472,7 +472,7 @@ suite("Profiling Identity Test Suite", function () {
 
     test("Profiling given up between chunks stops, and gives its memory back", async () => {
       const file = path.join(testData, "lego", "inventory_parts.qvd");
-      const before = memoryGuard.bookedBytes();
+      const mark = memoryGuard.bookingMark();
       const controller = new AbortController();
 
       await assert.rejects(
@@ -487,7 +487,7 @@ suite("Profiling Identity Test Suite", function () {
         }),
         { name: "AbortError" }
       );
-      assert.strictEqual(memoryGuard.bookedBytes(), before);
+      assert.strictEqual(memoryGuard.bookedSince(mark), 0);
     });
   });
 
