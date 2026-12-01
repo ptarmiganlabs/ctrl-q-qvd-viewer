@@ -108,7 +108,7 @@ export function setupMessageHandler(
         // The page asks once it loads, as it may load again while a job runs
         postJobState();
         break;
-      case "log":
+      case "log": {
         // Handle logging from webview
         const level = message.level || "log";
         const logMessage = `[Webview] ${message.message}`;
@@ -124,6 +124,7 @@ export function setupMessageHandler(
             logger.log(logMessage, message.data);
         }
         break;
+      }
       case "openAbout":
         vscode.commands.executeCommand("ctrl-q-qvd-viewer.about");
         break;

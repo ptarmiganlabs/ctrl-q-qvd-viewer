@@ -268,7 +268,7 @@ function calculateDistributionQuality(valueCounts, totalNonNull) {
  * @returns {string} Color code (green/yellow/red)
  */
 function getQualityColor(metrics) {
-  const { completeness, cardinality, uniqueness, distribution } = metrics;
+  const { completeness, distribution } = metrics;
 
   // Red flags (critical issues)
   if (completeness.nonNullPercentage < 50) {
@@ -303,7 +303,7 @@ function generateQualityAssessment(metrics) {
   const warnings = [];
   let qualityScore = 100;
 
-  const { completeness, cardinality, uniqueness, distribution } = metrics;
+  const { completeness, distribution } = metrics;
 
   // Completeness checks
   if (completeness.nonNullPercentage < 50) {
