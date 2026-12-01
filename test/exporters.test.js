@@ -2978,6 +2978,32 @@ suite("Exporter Test Suite", () => {
       assert.strictEqual(xmlExporter.xmlElementName("ok-1.x"), "ok-1.x");
     });
 
+    test("XML gives each column an element of its own, and writes a row's own keys only", async () => {
+      const namesOf = (columns) => columns.map(xmlExporter.xmlElementNamer(columns));
+      // The empty name encodes as _ does, and a valid name keeps its own, first or not
+      assert.deepStrictEqual(namesOf(["", "_"]), ["__2", "_"]);
+      assert.deepStrictEqual(namesOf(["_", ""]), ["_", "__2"]);
+      // Two names whose encodings read the same, and a number that would clash again
+      assert.deepStrictEqual(namesOf(["_x0001\u0001", "\u0001x0001_"]), ["_x0001_x0001_", "_x0001_x0001__2"]);
+      assert.deepStrictEqual(namesOf(["", "_", "__2"]), ["__3", "_", "__2"]);
+
+      // Rows given as an array: the second lacks constructor, which isn't the prototype's
+      const text = await exportText(
+        xmlExporter.exportToXML,
+        [
+          { constructor: 1, "": "empty", _: "underscore" },
+          { "": "empty 2", _: "underscore 2" },
+        ],
+        "own-keys.xml"
+      );
+      // Read as text: xml-js's own reader takes an element named constructor for Object's
+      const records = [...text.matchAll(/<record>([\s\S]*?)<\/record>/g)].map((m) => m[1].replace(/\s+/g, ""));
+      assert.deepStrictEqual(records, [
+        "<constructor>1</constructor><__2>empty</__2><_>underscore</_>",
+        "<__2>empty2</__2><_>underscore2</_>",
+      ]);
+    });
+
     test("JSON's own row writer writes what JSON.stringify does, in the columns' order", () => {
       // An extra key, a missing column, an undefined value, -0 and an empty row
       const rows = [

@@ -96,6 +96,47 @@ export function xmlElementName(name) {
 }
 
 /**
+ * Element names for keys, each of its own: what xmlElementName() gives, unless another
+ * key has that name already. Two keys can share one, as the empty name and _ do, or
+ * _x0001 and a control character after it, and x0001_ after that character. The
+ * later one then gets _2, _3 and so on after it, as Avro's names do, so that no
+ * field's values are written over another's. A key that is a valid name as it is
+ * keeps it, whatever comes before it.
+ * @param {Array<string>} columns - The columns, all of them named before any other key
+ * @returns {function(string): string} The element name of a key: each new key gets its
+ *   own, and a key named twice gets the same
+ */
+export function xmlElementNamer(columns) {
+  // Every column's own name, so that one made with a number after it is none of them
+  const taken = new Set(columns.map(xmlElementName));
+  // Each key named so far, and the elements given to them
+  const given = new Map();
+  const held = new Set();
+  const name = (key) => {
+    let element = given.get(key);
+    if (element !== undefined) {
+      return element;
+    }
+    element = xmlElementName(key);
+    if (held.has(element)) {
+      const base = element;
+      for (let n = 2; taken.has(element); n++) {
+        element = `${base}_${n}`;
+      }
+    }
+    taken.add(element);
+    held.add(element);
+    given.set(key, element);
+    return element;
+  };
+  // A column whose name is valid as it is first, so that its name is never the one changed
+  for (const key of columns.filter((column) => xmlElementName(column) === column)) {
+    name(key);
+  }
+  return name;
+}
+
+/**
  * A value's text, without the characters XML 1.0 can't hold, such as U+0007: each is
  * U+FFFD, the replacement character, so the file stays well-formed (#159)
  * @param {string} text - The text
@@ -115,7 +156,9 @@ function xmlText(text) {
 function toRecord(row, elements) {
   const record = {};
   for (const { key, element } of elements) {
-    if (!(key in row)) {
+    // A key of the row's own: a column named as an Object.prototype member, such as
+    // constructor, that a row lacks isn't that member
+    if (!Object.hasOwn(row, key)) {
       continue;
     }
     const value = row[key];
@@ -136,9 +179,11 @@ function toRecord(row, elements) {
  * @param {Array<{key: string, element: string}>} columnElements - The columns' elements
  * @param {boolean} uneven - Whether a row may have keys beyond the columns, as rows given
  *   as an array may; a QVD's rows have the columns alone
+ * @param {function(string): string} elementName - The element name of a key, as
+ *   xmlElementNamer() gives it
  * @returns {Array<{key: string, element: string}>} Each key and its element's name
  */
-function elementsOf(rows, columnElements, uneven) {
+function elementsOf(rows, columnElements, uneven, elementName) {
   if (!uneven) {
     return columnElements;
   }
@@ -148,7 +193,7 @@ function elementsOf(rows, columnElements, uneven) {
     for (const key of Object.keys(row)) {
       if (!keys.has(key)) {
         keys.add(key);
-        extra.push({ key, element: xmlElementName(key) });
+        extra.push({ key, element: elementName(key) });
       }
     }
   }
@@ -193,15 +238,16 @@ export async function exportToXML(data, filePath, { chunkRows: rowsOption } = {}
       XML_OPTIONS
     );
 
-    // Each column's element name, worked out once
-    const columnElements = source.columns.map((key) => ({ key, element: xmlElementName(key) }));
+    // Each column's element name, worked out once, and none two columns share
+    const elementName = xmlElementNamer(source.columns);
+    const columnElements = source.columns.map((key) => ({ key, element: elementName(key) }));
     const uneven = !source.rowsHoldColumns;
     await writeFileAtomically(filePath, async (file) => {
       await file.writeFile(head.slice(0, -DATA_CLOSE.length));
       await writeChunks(file, source, chunkRows, (rows) => {
         // The chunk's records inside a data element of their own, at the depth the
         // file has them, without that element's tags
-        const elements = elementsOf(rows, columnElements, uneven);
+        const elements = elementsOf(rows, columnElements, uneven, elementName);
         const xml = xmljs.js2xml({ data: { record: rows.map((row) => toRecord(row, elements)) } }, XML_OPTIONS);
         return xml.slice(DATA_OPEN.length, -DATA_CLOSE.length);
       });
