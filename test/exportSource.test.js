@@ -443,7 +443,7 @@ suite("Export Source Test Suite", function () {
   test("An export that won't fit is refused before anything is written, and books nothing", async () => {
     const target = path.join(dir, "refused.csv");
     const budget = memoryGuard.knownBudget();
-    const booked = memoryGuard.bookedBytes();
+    const mark = memoryGuard.bookingMark();
     memoryGuard.rememberBudget({ bytes: 1024 * 1024, factor: 1 });
     try {
       await assert.rejects(
@@ -454,7 +454,7 @@ suite("Export Source Test Suite", function () {
       memoryGuard.rememberBudget(budget);
     }
     assert.ok(!fs.existsSync(target));
-    assert.strictEqual(memoryGuard.bookedBytes(), booked);
+    assert.strictEqual(memoryGuard.bookedSince(mark), 0);
   });
 
   test("A chunk that takes more than was booked books more, and lets it all go at the end", async () => {
@@ -467,7 +467,8 @@ suite("Export Source Test Suite", function () {
     assert.strictEqual(heap.estimatedChars, 1000);
     assert.ok(heap.chunkBytes(100, 5000) > heap.chunkBytes(100, 1000));
 
-    const booked = memoryGuard.bookedBytes();
+    // Only what the export books counts: earlier tests' bookings may be let go while it runs (#239)
+    const mark = memoryGuard.bookingMark();
     const target = path.join(dir, "booked.json");
     let most = 0;
     const saved = await exportRun.runExport({
@@ -475,11 +476,11 @@ suite("Export Source Test Suite", function () {
       format: "json",
       vscode: dialogsTo(target),
       onProgress: () => {
-        most = Math.max(most, memoryGuard.bookedBytes() - booked);
+        most = Math.max(most, memoryGuard.bookedSince(mark));
       },
     });
     assert.strictEqual(saved, target);
     assert.ok(most > 0, "the export booked heap while it ran");
-    assert.strictEqual(memoryGuard.bookedBytes(), booked);
+    assert.strictEqual(memoryGuard.bookedSince(mark), 0);
   });
 });
