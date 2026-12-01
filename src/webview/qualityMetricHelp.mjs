@@ -47,7 +47,7 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Species_evenness",
   },
   distributionType: {
-    text: "Classification of distribution pattern from Very Even to Highly Skewed based on evenness score.",
+    text: "Classification of distribution pattern from Very Even to Highly Skewed based on evenness score. A field with one value in every row is Constant (one value) instead: it has no spread to classify.",
     link: "https://en.wikipedia.org/wiki/Skewness",
   },
   shannonEntropy: {

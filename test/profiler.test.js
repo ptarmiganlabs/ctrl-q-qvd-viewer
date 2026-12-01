@@ -1,4 +1,6 @@
 const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 let QvdReader;
@@ -105,6 +107,30 @@ suite("Profiler Test Suite", () => {
 
       assert.deepStrictEqual(stats.descriptive.mode, []);
       assert.strictEqual(stats.descriptive.modeCount, 0);
+    });
+  });
+
+  suite("Constant fields (#238)", () => {
+    test("A field of one value, profiled from a QVD a chunk at a time, is constant, not skewed", async () => {
+      const { QvdDataFrame } = await import("qvdjs");
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qvd-constant-"));
+      const file = path.join(dir, "constant.qvd");
+      try {
+        const rows = Array.from({ length: 5000 }, (_, i) => [i, "Y"]);
+        await new QvdDataFrame(rows, ["id", "flag"]).toQvd(file, { allowedDir: dir });
+
+        const { fields } = await qvdProfiler.profileFile(file, ["id", "flag"], { chunkRows: 1000 });
+        const [id, flag] = fields.map((field) => field.qualityMetrics);
+
+        assert.strictEqual(flag.distribution.skewness, "Constant (one value)");
+        assert.strictEqual(flag.distribution.isSkewed, false);
+        assert.ok(flag.assessment.warnings.every((warning) => !/skewed/i.test(warning)));
+        assert.strictEqual(flag.assessment.color, "green");
+        // A field of many values is classified as before
+        assert.strictEqual(id.distribution.skewness, "Very Even");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 });
