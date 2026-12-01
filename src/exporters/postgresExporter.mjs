@@ -76,7 +76,9 @@ export async function exportToPostgres(data, filePath, maxRows, options) {
     const columnCount = exportData.length > 0 ? exportData.columns.length : 0;
     const chunkRows = rowsPerChunk(memoryCost, columnCount, rowsOption);
 
-    if (exportData.length === 0) {
+    // A QVD with no rows still has its fields: its script makes the table, with no
+    // rows (#161). Rows with no columns at all make none
+    if (exportData.columns.length === 0) {
       // Create empty SQL file with comment
       const content = `-- Empty dataset\n-- No data to export\n`;
       await writeFileAtomically(filePath, (file) => file.writeFile(content));
@@ -157,8 +159,8 @@ export async function exportToPostgres(data, filePath, maxRows, options) {
           pgType = "BOOLEAN";
         }
 
-        // Add NOT NULL constraint if column has no nulls
-        const nullConstraint = typeInfo.hasNull ? "" : " NOT NULL";
+        // Add NOT NULL constraint if column has no nulls: with no rows, none is known
+        const nullConstraint = typeInfo.hasNull || exportData.length === 0 ? "" : " NOT NULL";
 
         return `  ${quoteIdentifier(key)} ${pgType}${nullConstraint}`;
       });
@@ -230,6 +232,6 @@ export async function exportToPostgres(data, filePath, maxRows, options) {
     });
     return zoned?.summary();
   } catch (error) {
-    throw new Error(`PostgreSQL export failed: ${error.message}`, { cause: error });
+    throw new Error(`PostgreSQL export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

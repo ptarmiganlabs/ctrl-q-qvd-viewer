@@ -723,13 +723,14 @@ suite("Exporter Test Suite", () => {
     assert.deepStrictEqual([written.length, written[0], written.at(-1)], [count, { note: "note 0" }, { note: `note ${count - 1}` }]);
   });
 
-  test("Arrow export - no rows give a column of text with no rows, as Parquet and Avro write", async () => {
+  test("Arrow export - rows with no columns give a file with no fields and no rows", async () => {
     const filePath = path.join(outputDir, "empty.arrow");
 
     await arrowExporter.exportToArrow([], filePath);
     const { schema, rows } = readArrow(filePath);
 
-    assert.deepStrictEqual(schema, { empty: "Dictionary<Int32, Utf8>" });
+    // No made-up column: a QVD with no rows keeps its own fields (#161)
+    assert.deepStrictEqual(schema, {});
     assert.deepStrictEqual(rows, []);
   });
 
@@ -1997,15 +1998,18 @@ suite("Exporter Test Suite", () => {
   });
 
   test("XML export - the file is what js2xml gives for the whole document", async () => {
-    // The exporter's own record for a row, as it was built before it wrote in chunks
+    // The exporter's own record for a row, as it was built before it wrote in chunks:
+    // with each name an XML name, and text without characters XML can't hold (#159)
+    const xmlText = (text) => text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "\uFFFD");
     const toRecord = (row) =>
       Object.fromEntries(
         Object.keys(row).map((key) => {
           const value = row[key];
+          const element = xmlExporter.xmlElementName(key);
           if (value === null || value === undefined) {
-            return [key, { _attributes: { nil: "true" } }];
+            return [element, { _attributes: { nil: "true" } }];
           }
-          return [key, { _text: value instanceof Date ? value.toISOString() : String(value) }];
+          return [element, { _text: value instanceof Date ? value.toISOString() : xmlText(String(value)) }];
         })
       );
     for (const [name, rows] of [
@@ -2815,5 +2819,221 @@ suite("Exporter Test Suite", () => {
       await DataExporter.exportData(days, "parquet", "unknown", dialogs.vscode, outputDir, 0, ["day"]),
       filePath
     );
+  });
+
+  suite("Ordinary Qlik field names, and QVDs with no rows (#159, #160, #161)", () => {
+    // Names Qlik allows that Avro and XML don't, or that quote, bracket or delimit
+    const AWKWARD_NAMES = ["Region", "2020", "2019", "Order Date", "%Key", 'na"me', "Size [cm]", "Ölstuga", "Customer.Name", "x,y", "it's"];
+    const AWKWARD_ROWS = [
+      ["North", 1, 2, "2024-01-02", "k1", 'q"uote', "x]y", "ö", "Cust 1", "a,b", "bell\u0007"],
+      ["South", 3, 4, "2024-02-03", "k2", null, "]", "å", "Cust 2", "c", "plain"],
+    ];
+    const emptyQvd = path.join(__dirname, "..", "test-data", "misc", "empty_qvd.qvd");
+    let awkwardQvd;
+    let exportSource;
+
+    suiteSetup(async () => {
+      exportSource = await import("../src/exportSource.mjs");
+      awkwardQvd = path.join(outputDir, "awkward-names.qvd");
+      await new QvdDataFrame(AWKWARD_ROWS, AWKWARD_NAMES).toQvd(awkwardQvd, { allowedDir: outputDir });
+    });
+
+    /**
+     * Export a QVD to a format, through a QVD source as an export reads it
+     * @param {string} qvd - The QVD
+     * @param {string} format - csv, json, yaml, xml, xlsx, parquet, arrow, avro, sqlite, sql or qvs
+     * @returns {Promise<string>} The file written
+     */
+    async function exportQvd(qvd, format) {
+      const target = path.join(outputDir, `${path.basename(qvd, ".qvd")}-names.${format}`);
+      const exporters = {
+        csv: () => csvExporter.exportToCSV,
+        json: () => jsonExporter.exportToJSON,
+        yaml: () => yamlExporter.exportToYAML,
+        xml: () => xmlExporter.exportToXML,
+        xlsx: () => excelExporter.exportToExcel,
+        parquet: () => parquetExporter.exportToParquet,
+        arrow: () => arrowExporter.exportToArrow,
+        avro: () => avroExporter.exportToAvro,
+        sqlite: () => sqliteExporter.exportToSQLite,
+        sql: () => (data, file) => postgresExporter.exportToPostgres(data, file, 0, { createTable: true, tableName: "t" }),
+        qvs: () => (data, file) => qlikInlineExporter.exportToQlikInline(data, file, 0, "comma"),
+      };
+      const dates = ["xlsx", "parquet", "arrow", "avro", "sqlite", "sql"].includes(format);
+      const source = await exportSource.openQvdSource(qvd, { dates });
+      try {
+        await exporters[format]()(source, target);
+      } finally {
+        await source.close();
+      }
+      return target;
+    }
+
+    /**
+     * The field names a file holds, in its order
+     * @param {string} format - The format
+     * @param {string} file - The file
+     * @returns {Promise<Array<string>>} The names
+     */
+    async function namesIn(format, file) {
+      const text = () => fs.readFileSync(file, "utf8");
+      switch (format) {
+        case "csv":
+          return Papa.parse(text()).data[0];
+        case "json":
+          return [...text().matchAll(/^ {6}("(?:[^"\\]|\\.)*"):/gm)].map((m) => JSON.parse(m[1])).slice(0, AWKWARD_NAMES.length);
+        case "yaml":
+          return [...text().matchAll(/^[- ] ('[^']*'|"[^"]*"|[^:\n]+):/gm)]
+            .map((m) => yaml.load(m[1]))
+            .slice(0, AWKWARD_NAMES.length)
+            .map(String);
+        case "xlsx": {
+          const workbook = new ExcelJS.Workbook();
+          await workbook.xlsx.readFile(file);
+          return workbook.worksheets[0].getRow(1).values.slice(1).map((v) => v.richText?.map((r) => r.text).join("") ?? String(v));
+        }
+        case "arrow":
+          return arrow.tableFromIPC(fs.readFileSync(file)).schema.fields.map((field) => field.name);
+        case "sqlite": {
+          const db = new DatabaseSync(file, { readOnly: true });
+          try {
+            return db.prepare("SELECT name FROM pragma_table_info('data')").all().map((row) => row.name);
+          } finally {
+            db.close();
+          }
+        }
+        case "sql":
+          return [...text().matchAll(/^ {2}("(?:[^"]|"")*") /gm)].map((m) => m[1].slice(1, -1).replaceAll('""', '"'));
+        case "qvs":
+          return Papa.parse(text().split("\n")[text().split("\n").indexOf("LOAD * INLINE [") + 1].replaceAll("]]", "]")).data[0];
+      }
+      throw new Error(`No reader for ${format}`);
+    }
+
+    test("Every format writes a QVD's fields in file order, an integer-like name in its place", async () => {
+      // Parquet isn't among them: parquetjs takes its schema as an object, so it lists
+      // integer-like names first whatever order it is given (#180)
+      for (const format of ["csv", "json", "yaml", "xlsx", "arrow", "sqlite", "sql", "qvs"]) {
+        const names = await namesIn(format, await exportQvd(awkwardQvd, format));
+        assert.deepStrictEqual(names.slice(0, 3), ["Region", "2020", "2019"], format);
+        assert.deepStrictEqual(names, AWKWARD_NAMES, format);
+      }
+    });
+
+    test("Avro gives each field a name Avro takes, keeping the QVD's own as its doc", async () => {
+      const { fileSchema, records } = await decodeAvro(fs.readFileSync(await exportQvd(awkwardQvd, "avro")));
+
+      assert.deepStrictEqual(
+        fileSchema.fields.map(({ name, doc }) => (doc === undefined ? name : [name, doc])),
+        [
+          "Region",
+          ["_2020", "2020"],
+          ["_2019", "2019"],
+          ["Order_Date", "Order Date"],
+          ["_Key", "%Key"],
+          ["na_me", 'na"me'],
+          ["Size__cm_", "Size [cm]"],
+          ["_lstuga", "Ölstuga"],
+          ["Customer_Name", "Customer.Name"],
+          ["x_y", "x,y"],
+          ["it_s", "it's"],
+        ]
+      );
+      assert.strictEqual(records.length, 2);
+      assert.strictEqual(records[0].Order_Date, "2024-01-02");
+      assert.strictEqual(records[1].na_me, null);
+    });
+
+    test("Avro's names stay apart, and a name Avro takes is never the one changed", () => {
+      assert.deepStrictEqual(avroExporter.avroFieldNames(["a b", "a_b", "1", "", "ok"]), ["a_b_2", "a_b", "_1", "_", "ok"]);
+    });
+
+    test("XML writes a name it doesn't allow as XmlConvert does, and text it can hold", async () => {
+      const text = fs.readFileSync(await exportQvd(awkwardQvd, "xml"), "utf8");
+      // xml-js parses strictly: an element name with a space in it would fail here
+      const records = xmljs.xml2js(text, { compact: true }).data.record;
+
+      assert.deepStrictEqual(Object.keys(records[0]), [
+        "Region",
+        "_x0032_020",
+        "_x0032_019",
+        "Order_x0020_Date",
+        "_x0025_Key",
+        "na_x0022_me",
+        "Size_x0020__x005B_cm_x005D_",
+        "Ölstuga",
+        "Customer.Name",
+        "x_x002C_y",
+        "it_x0027_s",
+      ]);
+      // A character XML 1.0 can't hold, even as a reference, is the replacement character
+      assert.strictEqual(records[0].it_x0027_s._text, "bell�");
+      assert.ok(!text.includes("\u0007"));
+    });
+
+    test("An XML name keeps text that looks encoded apart from an encoded character", () => {
+      assert.strictEqual(xmlExporter.xmlElementName("_x0020_"), "_x005F_x0020_");
+      assert.strictEqual(xmlExporter.xmlElementName(" "), "_x0020_");
+      assert.strictEqual(xmlExporter.xmlElementName("a:b"), "a_x003A_b");
+      assert.strictEqual(xmlExporter.xmlElementName("ok-1.x"), "ok-1.x");
+    });
+
+    test("JSON's own row writer writes what JSON.stringify does, in the columns' order", () => {
+      // An extra key, a missing column, an undefined value, -0 and an empty row
+      const rows = [
+        { a: 'x"y', b: 1.5, c: null, d: undefined },
+        { a: "", b: -0, c: true, e: "extra" },
+        {},
+      ];
+      const head = '{\n  "data": [';
+      const expected = JSON.stringify({ data: rows }, null, 2).slice(head.length, -"\n  ]\n}".length);
+      assert.strictEqual(jsonExporter.rowsText(rows, ["a", "b", "c", "d"], true), expected);
+
+      // An integer-like name stays where the columns put it, which Object.keys() wouldn't
+      assert.strictEqual(
+        jsonExporter.rowsText([{ b: 2, 2020: 1 }], ["b", "2020"], false),
+        '\n    {\n      "b": 2,\n      "2020": 1\n    }'
+      );
+    });
+
+    test("SQLite and the Qlik script keep names and values that quote, bracket or delimit", async () => {
+      const db = new DatabaseSync(await exportQvd(awkwardQvd, "sqlite"), { readOnly: true });
+      try {
+        const row = db.prepare('SELECT "na""me", "Size [cm]", "x,y" FROM data LIMIT 1').get();
+        assert.deepStrictEqual({ ...row }, { 'na"me': 'q"uote', "Size [cm]": "x]y", "x,y": "a,b" });
+      } finally {
+        db.close();
+      }
+
+      const script = fs.readFileSync(await exportQvd(awkwardQvd, "qvs"), "utf8").split("\n");
+      const table = script.slice(script.indexOf("LOAD * INLINE [") + 1, script.length - 1);
+      // A ] doubled, so it doesn't end the table, and a value with the delimiter quoted, not made a space
+      assert.strictEqual(table[0], 'Region,2020,2019,Order Date,%Key,na"me,Size [cm]],Ölstuga,Customer.Name,"x,y",it\'s');
+      assert.strictEqual(table[1], 'North,1,2,2024-01-02,k1,q"uote,x]]y,ö,Cust 1,"a,b",bell\u0007');
+    });
+
+    test("A QVD with no rows keeps its fields in every format that holds them", async () => {
+      for (const format of ["csv", "xlsx", "arrow", "sqlite", "sql", "qvs"]) {
+        assert.deepStrictEqual(await namesIn(format, await exportQvd(emptyQvd, format)), ["Country", "Year", "Sales"], format);
+      }
+      const { fileSchema, records } = await decodeAvro(fs.readFileSync(await exportQvd(emptyQvd, "avro")));
+      assert.deepStrictEqual(fileSchema.fields.map(({ name }) => name), ["Country", "Year", "Sales"]);
+      assert.strictEqual(records.length, 0);
+      // Its table is made, with no rows to insert
+      const sql = fs.readFileSync(path.join(outputDir, "empty_qvd-names.sql"), "utf8");
+      assert.ok(sql.includes('CREATE TABLE "t" ('));
+      assert.ok(!sql.includes("INSERT INTO"));
+      assert.ok(!sql.includes("NOT NULL"), "no row says a field holds no nulls");
+    });
+
+    test("Parquet refuses a QVD with no rows, saying why rather than undefined", async () => {
+      const target = path.join(outputDir, "empty-names.parquet");
+      await assert.rejects(exportQvd(emptyQvd, "parquet"), (error) => {
+        assert.match(error.message, /no rows can't be exported to Parquet/);
+        assert.doesNotMatch(error.message, /undefined/);
+        return true;
+      });
+      assert.ok(!fs.existsSync(target));
+    });
   });
 });

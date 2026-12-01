@@ -389,6 +389,8 @@ The exported script includes:
 - Field statistics in comments
 - INLINE LOAD statements with the chosen delimiter
 - Proper delimiter specification in the statement
+- One table, `Distribution`, holding every field's values, with a `Field` column naming the field each row is of. The first field's LOAD makes the table, and each further field's is concatenated to it. Earlier versions loaded each field into a table of its own, `[field_Distribution]`, all with the same three fields, so Qlik added them all to the first, and which field a row was of was lost
+- A value holding the delimiter is quoted, and a `]` is doubled, so that the value stays whole and doesn't end the INLINE table. A line break in a value is written as a space
 
 **Example with Pipe delimiter, top 100 values:**
 
@@ -404,8 +406,8 @@ The exported script includes:
 // Unique Values: 131
 // NOTE: Exporting top 100 values out of 131 total
 
-[color_id_Distribution]:
-LOAD * INLINE [
+Distribution:
+LOAD *, 'color_id' AS Field INLINE [
 Value|Count|Percentage
 0|115176|19.85
 15|66549|11.47
@@ -420,7 +422,7 @@ Value|Count|Percentage
 
 1. Save the generated script with your preferred filename
 2. Open it in Qlik Sense or QlikView
-3. Run the script to load the frequency data into tables
+3. Run the script to load the frequency data into the `Distribution` table
 4. Use the data for:
    - Building frequency analysis dashboards
    - Identifying data quality issues

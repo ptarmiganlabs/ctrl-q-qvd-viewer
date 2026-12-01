@@ -37,25 +37,122 @@ const XML_OPTIONS = { compact: true, spaces: 2, ignoreComment: false };
 const DATA_OPEN = "<data>";
 const DATA_CLOSE = "\n</data>";
 
+// XML 1.0's NameStartChar, less the colon, which namespaces give a meaning
+const NAME_START =
+  /[A-Z_a-z\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02FF\u0370-\u037D\u037F-\u1FFF\u200C-\u200D\u2070-\u218F\u2C00-\u2FEF\u3001-\uD7FF\uF900-\uFDCF\uFDF0-\uFFFD\u{10000}-\u{EFFFF}]/u;
+/**
+ * Whether a character is one XML 1.0's NameChar adds to NameStartChar
+ * By code point: the combining marks among them, in a regex, would read as marks
+ * @param {string} char - One character
+ * @returns {boolean} True for -, ., a digit, U+00B7, a combining mark or a tie
+ */
+function isNameChar(char) {
+  const code = char.codePointAt(0);
+  return (
+    code === 0x2d ||
+    code === 0x2e ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0xb7 ||
+    (code >= 0x300 && code <= 0x36f) ||
+    code === 0x203f ||
+    code === 0x2040
+  );
+}
+// What an encoded character looks like, so that a name holding such text is told apart
+const ENCODED = /^_x(?:[0-9A-Fa-f]{4}|[0-9A-Fa-f]{8})_/;
+// Characters XML 1.0 can't hold at all, not even as a reference
+const NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
+// The same, to look for one without replacing
+const HOLDS_NOT_XML = /[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/u;
+
+/**
+ * A field name as an XML element name, the way .NET's XmlConvert.EncodeLocalName
+ * writes one: each character XML doesn't allow where it stands is _xHHHH_ (_xHHHHHHHH_
+ * beyond the BMP), its code point in hex, and a _ that would start such text is
+ * _x005F_. A valid name comes out as it was. Order Date is Order_x0020_Date, and 2019
+ * is _x0032_019, which isn't integer-like either, so elements keep the columns' order (#159).
+ * @param {string} name - The field's name
+ * @returns {string} The element's name
+ */
+export function xmlElementName(name) {
+  const chars = [...name];
+  if (chars.length === 0) {
+    return "_";
+  }
+  return chars
+    .map((char, i) => {
+      const rest = chars.slice(i).join("");
+      if (char === "_" && ENCODED.test(rest)) {
+        return "_x005F_";
+      }
+      const allowed = NAME_START.test(char) || (i > 0 && isNameChar(char));
+      if (allowed) {
+        return char;
+      }
+      const code = char.codePointAt(0).toString(16).toUpperCase();
+      return `_x${code.padStart(code.length > 4 ? 8 : 4, "0")}_`;
+    })
+    .join("");
+}
+
+/**
+ * A value's text, without the characters XML 1.0 can't hold, such as U+0007: each is
+ * U+FFFD, the replacement character, so the file stays well-formed (#159)
+ * @param {string} text - The text
+ * @returns {string} The text XML can hold
+ */
+function xmlText(text) {
+  return HOLDS_NOT_XML.test(text) ? text.replace(NOT_XML, "\uFFFD") : text;
+}
+
 /**
  * A row as xml-js's compact form of its record element
  * @param {Object} row - Row object
+ * @param {Array<{key: string, element: string}>} elements - Each column and its element's
+ *   name, in the order to write them: the columns', then keys a row has beyond them
  * @returns {Object} One element per field: its text, or nil="true" for a null
  */
-function toRecord(row) {
+function toRecord(row, elements) {
   const record = {};
-  Object.keys(row).forEach((key) => {
-    const value = row[key];
-    // Handle different value types
-    if (value === null || value === undefined) {
-      record[key] = { _attributes: { nil: "true" } };
-    } else if (typeof value === "object" && value instanceof Date) {
-      record[key] = { _text: value.toISOString() };
-    } else {
-      record[key] = { _text: String(value) };
+  for (const { key, element } of elements) {
+    if (!(key in row)) {
+      continue;
     }
-  });
+    const value = row[key];
+    if (value === null || value === undefined) {
+      record[element] = { _attributes: { nil: "true" } };
+    } else if (typeof value === "object" && value instanceof Date) {
+      record[element] = { _text: value.toISOString() };
+    } else {
+      record[element] = { _text: xmlText(String(value)) };
+    }
+  }
   return record;
+}
+
+/**
+ * The elements of a chunk's rows: the columns, then any key a row has beyond them
+ * @param {Array<Object>} rows - The chunk's rows
+ * @param {Array<{key: string, element: string}>} columnElements - The columns' elements
+ * @param {boolean} uneven - Whether a row may have keys beyond the columns, as rows given
+ *   as an array may; a QVD's rows have the columns alone
+ * @returns {Array<{key: string, element: string}>} Each key and its element's name
+ */
+function elementsOf(rows, columnElements, uneven) {
+  if (!uneven) {
+    return columnElements;
+  }
+  const keys = new Set(columnElements.map(({ key }) => key));
+  const extra = [];
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      if (!keys.has(key)) {
+        keys.add(key);
+        extra.push({ key, element: xmlElementName(key) });
+      }
+    }
+  }
+  return extra.length === 0 ? columnElements : [...columnElements, ...extra];
 }
 
 /**
@@ -96,17 +193,21 @@ export async function exportToXML(data, filePath, { chunkRows: rowsOption } = {}
       XML_OPTIONS
     );
 
+    // Each column's element name, worked out once
+    const columnElements = source.columns.map((key) => ({ key, element: xmlElementName(key) }));
+    const uneven = !source.rowsHoldColumns;
     await writeFileAtomically(filePath, async (file) => {
       await file.writeFile(head.slice(0, -DATA_CLOSE.length));
       await writeChunks(file, source, chunkRows, (rows) => {
         // The chunk's records inside a data element of their own, at the depth the
         // file has them, without that element's tags
-        const xml = xmljs.js2xml({ data: { record: rows.map(toRecord) } }, XML_OPTIONS);
+        const elements = elementsOf(rows, columnElements, uneven);
+        const xml = xmljs.js2xml({ data: { record: rows.map((row) => toRecord(row, elements)) } }, XML_OPTIONS);
         return xml.slice(DATA_OPEN.length, -DATA_CLOSE.length);
       });
       await file.writeFile(DATA_CLOSE);
     });
   } catch (error) {
-    throw new Error(`XML export failed: ${error.message}`, { cause: error });
+    throw new Error(`XML export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

@@ -31,12 +31,18 @@ import { fileVersion, headerOf } from "./qvdReader.mjs";
  *
  * A row object is what QvdReader.read() makes of a row: a field of dates, in a read
  * for dates, holds Dates, and every other value is what toCellValue() makes of it, a
- * dual's text included. Its keys are in the order Object.keys() gives them for an
- * object built in field order, so integer-like names come first.
+ * dual's text included. Its keys are the fields', but an exporter writes a row's values
+ * in the order of the source's columns, not of Object.keys(), which puts integer-like
+ * names first.
  *
  * @typedef {object} ExportSource
  * @property {number} length - Rows to export
- * @property {Array<string>} columns - Each row's keys, in Object.keys() order
+ * @property {Array<string>} columns - Each row's keys, in the order an exporter writes
+ *   them: a QVD's fields in file order, even when it has no rows
+ * @property {boolean} [rowsHoldColumns] - True when every row a chunk gives without
+ *   keys has the columns as its keys, set in their order, and no others, as a QVD's
+ *   rows have: an exporter needn't look for keys beyond them. Rows given as an array
+ *   may have other keys, or the columns in another order
  * @property {function(): Promise<Object<string, import('./exporters/columnTypes.mjs').ColumnType>>} columnTypes -
  *   What each column holds, as scanColumnTypes() gives it over every row
  * @property {function(): Promise<boolean>} holdsTimestamps - Whether a row holds a
@@ -78,10 +84,11 @@ async function arrayHoldsTimestamps(rows, columns) {
 /**
  * A source of rows already in memory, as tests and small exports have them
  * @param {Array<Object>} rows - Row objects
+ * @param {Array<string>} [columns] - The order to write their keys in: by default the
+ *   first row's, as Object.keys() gives them
  * @returns {ExportSource} The source
  */
-export function arraySource(rows) {
-  const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+export function arraySource(rows, columns = rows.length > 0 ? Object.keys(rows[0]) : []) {
   return {
     length: rows.length,
     columns,
@@ -98,7 +105,7 @@ export function arraySource(rows) {
       }
     },
     first(count) {
-      return count >= rows.length ? this : arraySource(rows.slice(0, count));
+      return count >= rows.length ? this : arraySource(rows.slice(0, count), columns);
     },
     async sumOverText(measure, size) {
       const sums = new Array(size).fill(0);
@@ -118,6 +125,22 @@ export function arraySource(rows) {
       return sums;
     },
   };
+}
+
+/**
+ * Whether a source's rows list their keys in its columns' order, as Object.keys() and
+ * so JSON.stringify() and js-yaml go through them: when every row holds the columns
+ * alone, set in their order, and no column is integer-like, as Object.keys() puts
+ * those first. An exporter then needn't put a row's keys in order itself
+ * @param {ExportSource} source - The source
+ * @returns {boolean} True when a row's own order is the columns'
+ */
+export function rowsInColumnOrder(source) {
+  if (!source.rowsHoldColumns) {
+    return false;
+  }
+  const own = Object.keys(Object.fromEntries(source.columns.map((column) => [column, null])));
+  return own.length === source.columns.length && own.every((column, i) => column === source.columns[i]);
 }
 
 /**
@@ -234,7 +257,14 @@ export async function openQvdSource(
     const field = fieldsByName.get(name);
     return { name, symbols: field?.symbols ?? 0, tags: field?.tags ?? [] };
   });
-  const keys = Object.keys(Object.fromEntries(fields.map(({ name }) => [name, null])));
+  // The order an exporter writes the fields in: the file's, a name once (#161)
+  const fieldOrder = [...new Set(fields.map(({ name }) => name))];
+  // An object with a row's keys, set in the order chunks() sets them, each to null.
+  // V8 gives every row object the shape this makes, and a key first set to null holds
+  // any value as it is. Shaped by the first row instead, a key whose first value is a
+  // number is a field of doubles for as long as it holds only numbers, each row's in a
+  // box made for it: an export of chicago_taxi_rides_2016_01.qvd to XML took 24 s, not 19
+  Object.fromEntries(fields.map(({ name }) => [name, null]));
   const scanner = openColumnScanner({ filePath, allowedDir, heldBytes });
 
   /**
@@ -370,7 +400,8 @@ export async function openQvdSource(
 
     return {
       length,
-      columns: keys,
+      columns: fieldOrder,
+      rowsHoldColumns: true,
       fields: fields.map(({ name }) => name),
       header,
       async columnTypes() {

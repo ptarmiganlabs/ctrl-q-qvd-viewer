@@ -28,15 +28,6 @@ export const memoryCost = {
 };
 
 /**
- * A pattern that finds a delimiter wherever it is in a value
- * @param {string} char - The delimiter
- * @returns {RegExp} The pattern, global
- */
-function delimiterPattern(char) {
-  return new RegExp(char.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g");
-}
-
-/**
  * Times a character appears in a text
  * @param {string} text - The text
  * @param {string} char - The character
@@ -58,7 +49,7 @@ function occurrences(text, char) {
  * @param {string} char - The delimiter
  * @returns {string} The field
  */
-function inlineField(text, char) {
+export function inlineField(text, char) {
   const field = text.replace(/\]/g, "]]");
   return field.startsWith('"') || field.includes(char) ? `"${field.replace(/"/g, '""')}"` : field;
 }
@@ -141,7 +132,9 @@ export async function exportToQlikInline(
 ) {
   const source = sourceOf(data);
   try {
-    if (source.length === 0) {
+    // A QVD with no rows still has its fields: its INLINE table has their header row and
+    // no rows (#161). Rows with no columns at all have nothing to load
+    if (source.columns.length === 0) {
       await writeFileAtomically(filePath, (file) => file.writeFile("// No data to export"));
       return;
     }
@@ -155,7 +148,6 @@ export async function exportToQlikInline(
     const chunkRows = rowsPerChunk(memoryCost, columns.length, rowsOption);
 
     const delimiterConfig = await getDelimiterConfig(delimiter, exportData);
-    const delimiterInValue = delimiterPattern(delimiterConfig.char);
 
     // Build the inline load script
     const lines = [];
@@ -193,12 +185,10 @@ export async function exportToQlikInline(
           if (value === null || value === undefined) {
             return "";
           } else if (typeof value === "string") {
-            // Escape special characters in strings
-            // Replace delimiter with space, and remove newlines/carriage returns
-            return inlineField(
-              value.replace(delimiterInValue, " ").replace(/\n/g, " ").replace(/\r/g, ""),
-              delimiterConfig.char
-            );
+            // A value holding the delimiter is quoted, as a field name is, rather than
+            // having it made a space (#160). A line break would end the row, so it is a
+            // space, and a carriage return is dropped
+            return inlineField(value.replace(/\n/g, " ").replace(/\r/g, ""), delimiterConfig.char);
           } else if (value instanceof Date) {
             return value.toISOString();
           } else {
@@ -216,6 +206,6 @@ export async function exportToQlikInline(
       await file.writeFile(`\n] (Delimiter is '${delimiterConfig.escapeChar}');`);
     });
   } catch (error) {
-    throw new Error(`Qlik Sense inline script export failed: ${error.message}`, { cause: error });
+    throw new Error(`Qlik Sense inline script export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

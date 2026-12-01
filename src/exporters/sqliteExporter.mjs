@@ -54,6 +54,16 @@ function boundAsSqlJs(number) {
 }
 
 /**
+ * A field's name as an SQL identifier: in double quotes, each " in it doubled, so that
+ * a name holding one, such as a"b, is that name rather than broken SQL (#160)
+ * @param {string} name - The name
+ * @returns {string} The quoted identifier
+ */
+function sqlIdentifier(name) {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
  * Export data to SQLite database format
  * @param {Array<Object>|import("../exportSource.mjs").ExportSource} data - Row objects, or a source of them
  * @param {string} filePath - Destination file path
@@ -75,7 +85,9 @@ export async function exportToSQLite(data, filePath, options = {}) {
     // and a Node without it fails this export, not the extension
     const { DatabaseSync } = await import("node:sqlite");
 
-    if (source.length === 0) {
+    // A QVD with no rows still has its fields: its table is made, with no rows (#161).
+    // Rows with no columns at all make no table
+    if (source.columns.length === 0) {
       // An empty database, with the header page sql.js wrote too: a file of no bytes
       // is one as well, but isn't recognisable as one
       await writeFileAtomicallyByPath(
@@ -150,13 +162,11 @@ export async function exportToSQLite(data, filePath, options = {}) {
         const db = new DatabaseSync(tempPath);
         try {
           // Create table
-          db.exec(`CREATE TABLE data (${columns.map(({ key, sqlType }) => `"${key}" ${sqlType}`).join(", ")})`);
+          db.exec(`CREATE TABLE data (${columns.map(({ key, sqlType }) => `${sqlIdentifier(key)} ${sqlType}`).join(", ")})`);
 
           // Prepare insert statement
           const placeholders = columnNames.map(() => "?").join(", ");
-          const insertSQL = `INSERT INTO data (${columnNames
-            .map((c) => `"${c}"`)
-            .join(", ")}) VALUES (${placeholders})`;
+          const insertSQL = `INSERT INTO data (${columnNames.map(sqlIdentifier).join(", ")}) VALUES (${placeholders})`;
 
           // Insert all rows in one transaction, through one prepared statement: each insert
           // on its own would be a transaction of its own, and compile the statement again
@@ -188,6 +198,6 @@ export async function exportToSQLite(data, filePath, options = {}) {
     );
     return zoned?.summary();
   } catch (error) {
-    throw new Error(`SQLite export failed: ${error.message}`, { cause: error });
+    throw new Error(`SQLite export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

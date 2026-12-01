@@ -218,7 +218,11 @@ suite("Export Source Test Suite", function () {
         const source = await exportSource.openQvdSource(file, { dates, ...small });
         try {
           assert.strictEqual(source.length, expected.length, file);
-          assert.deepStrictEqual(source.columns, expected.length > 0 ? Object.keys(expected[0]) : source.columns, file);
+          // The fields in file order, which Object.keys() of a row isn't for an integer-like name (#161)
+          assert.deepStrictEqual(source.columns, [...new Set(source.fields)], file);
+          if (expected.length > 0) {
+            assert.deepStrictEqual([...source.columns].sort(), Object.keys(expected[0]).sort(), file);
+          }
           const { rows, sizes } = await allRows(source, 1000);
           assert.deepStrictEqual(rows, expected, `${file}, dates: ${dates}`);
           assert.ok(sizes.slice(0, -1).every((size) => size === 1000), `${file}: chunks of 1000 rows but the last`);
@@ -262,7 +266,8 @@ suite("Export Source Test Suite", function () {
       assert.ok(!types.Late.hasDate && types.Late.hasString, "a late value ends Late's dates");
       assert.ok(types.Midnight.hasDate && !types.Midnight.calendarDates, "Midnight holds timestamps");
       assert.ok(types.Slashed.hasDate && types.Slashed.blanksAreNull, "Slashed holds dates, its blanks null");
-      assert.deepStrictEqual(source.columns.slice(0, 1), ["2023"], "an integer-like name comes first");
+      // An integer-like name stays where the file has it, though a row object lists it first (#161)
+      assert.deepStrictEqual(source.columns.slice(0, 5), ["Amount", "Day", "When", "Text", "2023"]);
       // The first hundred rows of Midnight fall at midnight: dates alone
       const first = source.first(100);
       assert.strictEqual(first.length, 100);
@@ -288,22 +293,20 @@ suite("Export Source Test Suite", function () {
 
   test("Every format writes from a QVD source what it writes from the rows read, chunked or not", async () => {
     const options = {
-      csv: (rows) => ({ fields: Object.keys(rows[0]) }),
+      csv: (columns) => ({ fields: columns }),
       postgres: () => ({ createTable: true, tableName: "t" }),
     };
     for (const file of [crafted, path.join(testData, "lego/sets.qvd")]) {
       for (const [format, exporter] of Object.entries(exporters)) {
-        // Avro takes only names of letters, digits and underscores, not starting with a
-        // digit, and refuses the crafted file's 2023 (#159)
-        if (format === "avro" && file === crafted) {
-          continue;
-        }
         const dates = ["excel", "parquet", "arrow", "avro", "sqlite", "postgres"].includes(format);
         const rows = await readRows(file, 0, dates);
         const extension = format === "excel" ? "xlsx" : format;
         const fromRows = path.join(dir, `rows.${extension}`);
         const fromSource = path.join(dir, `source.${extension}`);
-        const extra = options[format]?.(rows) ?? {};
+        const source = await exportSource.openQvdSource(file, { dates, pageRows: 1234 });
+        // The rows read, in the order the source writes them: the file's (#161)
+        const columns = source.columns;
+        const extra = options[format]?.(columns) ?? {};
         // Arrow's record batches are its chunks, so both are written in batches of 7 rows
         const oneChunk = format === "arrow" ? 7 : rows.length;
         const call = (data, target, chunkRows) =>
@@ -312,8 +315,7 @@ suite("Export Source Test Suite", function () {
             : format === "qlik"
               ? exporter(data, target, 0, "auto-detect", { chunkRows })
               : exporter(data, target, { ...extra, chunkRows });
-        await call(rows, fromRows, oneChunk);
-        const source = await exportSource.openQvdSource(file, { dates, pageRows: 1234 });
+        await call(exportSource.arraySource(rows, columns), fromRows, oneChunk);
         try {
           await call(source, fromSource, 7);
         } finally {
