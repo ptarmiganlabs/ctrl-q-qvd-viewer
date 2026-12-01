@@ -11,13 +11,15 @@ export default [
       ".claude/**",
       // A frozen copy of the old profiler, the reference for profiling's results: never edited, so not linted
       "test/legacyProfiler/**",
+      // Vendored, minified or bundled code, which isn't ours to fix
+      "**/*.min.js",
+      "**/*bundle*.js",
     ],
   },
   // ESLint's recommended rules, as errors, so that lint, and with it the tests and CI, fails on them
   js.configs.recommended,
   {
     files: ["**/*.{js,mjs,cjs}"],
-    ignores: ["**/*.min.js", "**/*bundle*.js", "**/*.qvd"],
     languageOptions: {
       globals: {
         ...globals.commonjs,
