@@ -4,6 +4,32 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.0...v1.6.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deps:** bump papaparse from 5.7.0 to 5.7.1 ([26b16a3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/26b16a38f259ed734c46fcf74c942624d5121497))
+* **deps:** bump papaparse from 5.7.0 to 5.7.1 ([2da3fc1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/2da3fc1bd8915f16c846f6158795baefca6833cd))
+* **deps:** bump qvdjs from 4.0.3 to 4.1.0 ([5fd5be7](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/5fd5be7737a8f2b6cba4908e3f3055d64875b699))
+* **memory:** keep qvdjs's whole budget when other reads hold part of it ([3e522f5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/3e522f5921545d4f54e9c036ab2810910e0c0bd6)), closes [#240](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/240)
+* **memory:** say a read fits once other work finishes, when that is why it was refused ([e338a5f](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/e338a5f7edb89acc39d810d59bb1f71e1b0b352a)), closes [#240](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/240)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump the dev-dependencies group across 1 directory with 3 updates ([29dcbc3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/29dcbc36ec3a0caba1166d54b15caaff5f0baa6e))
+
+
+### Tests
+
+* count only a test's own heap bookings, so earlier ones let go meanwhile can't fail it ([2725cb9](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/2725cb9698f596be0c84799c62d40b3808cdb93a)), closes [#239](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/239)
+
+
+### Build System
+
+* package only the media the extension loads, 27.6 MB to 1.8 MB ([4f3fb98](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/4f3fb98038a0348d275e0d082a2e65728656891a)), closes [#176](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/176)
+
 ## [1.6.0](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.5.0...v1.6.0) (2026-11-30)
 
 
