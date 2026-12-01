@@ -1,12 +1,25 @@
+import js from "@eslint/js";
 import globals from "globals";
 
 export default [
   {
-    ignores: ["node_modules/**", "out/**", "dist/**", ".vscode-test/**", ".claude/**"],
+    ignores: [
+      "node_modules/**",
+      "out/**",
+      "dist/**",
+      ".vscode-test/**",
+      ".claude/**",
+      // A frozen copy of the old profiler, the reference for profiling's results: never edited, so not linted
+      "test/legacyProfiler/**",
+      // Vendored, minified or bundled code, which isn't ours to fix
+      "**/*.min.js",
+      "**/*bundle*.js",
+    ],
   },
+  // ESLint's recommended rules, as errors, so that lint, and with it the tests and CI, fails on them
+  js.configs.recommended,
   {
-    files: ["**/*.js"],
-    ignores: ["**/*.min.js", "**/*bundle*.js", "**/*.qvd"],
+    files: ["**/*.{js,mjs,cjs}"],
     languageOptions: {
       globals: {
         ...globals.commonjs,
@@ -20,13 +33,8 @@ export default [
     },
 
     rules: {
-      "no-const-assign": "warn",
-      "no-this-before-super": "warn",
-      "no-undef": "warn",
-      "no-unreachable": "warn",
-      "no-unused-vars": "warn",
-      "constructor-super": "warn",
-      "valid-typeof": "warn",
+      // A parameter that an API passes, named with a leading _, is unused on purpose
+      "no-unused-vars": ["error", { argsIgnorePattern: "^_" }],
     },
   },
   {

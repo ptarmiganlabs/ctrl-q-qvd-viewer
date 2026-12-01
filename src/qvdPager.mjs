@@ -416,7 +416,7 @@ export class Pager {
     const searchShare = view.search ? (view.sort ? 0.5 : 1) : 0;
     // The search's rows, in file order, and the view's: those, or a sort of them or of every row
     let found = kept;
-    let rows = null;
+    let rows;
     try {
       if (view.search && !found) {
         found = await searchRows({

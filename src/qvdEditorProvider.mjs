@@ -39,7 +39,7 @@ class QvdEditorProvider {
    * Open custom document - called first by VS Code
    * We return a simple document object that just holds the URI
    */
-  async openCustomDocument(uri, openContext, _token) {
+  async openCustomDocument(uri, _openContext, _token) {
     console.log("🔵 openCustomDocument called for:", uri.fsPath);
     // Return a minimal document object
     // We don't read the file here - just return the URI
