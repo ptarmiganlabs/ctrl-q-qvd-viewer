@@ -98,7 +98,8 @@ async function sheetTaken(worksheet, signal) {
 export async function exportToExcel(data, filePath, { chunkRows: rowsOption, sheetRows = SHEET_ROWS, warn = console.warn } = {}) {
   const source = sourceOf(data);
   try {
-    const columnNames = source.length > 0 ? source.columns : [];
+    // A QVD with no rows still has its fields: its sheet has their header row (#161)
+    const columnNames = source.columns;
     const chunkRows = rowsPerChunk(memoryCost, columnNames.length, rowsOption);
     if (!Number.isInteger(sheetRows) || sheetRows < 2 || sheetRows > SHEET_ROWS) {
       throw new RangeError(`sheetRows must be a whole number from 2 to ${SHEET_ROWS}, not ${String(sheetRows)}`);
@@ -134,12 +135,6 @@ export async function exportToExcel(data, filePath, { chunkRows: rowsOption, she
       workbook.modified = new Date();
       for (const property of ["title", "subject", "description", "keywords", "category"]) {
         workbook[property] = "";
-      }
-
-      if (source.length === 0) {
-        workbook.addWorksheet("Data").commit();
-        await Promise.race([workbook.commit(), failed]);
-        return;
       }
 
       const columnTypes = await source.columnTypes();
@@ -223,11 +218,15 @@ export async function exportToExcel(data, filePath, { chunkRows: rowsOption, she
         }
         await taken();
       }
-      worksheet?.commit();
+      // No rows: the sheet with its header row alone
+      if (worksheet === null) {
+        addSheet();
+      }
+      worksheet.commit();
 
       await Promise.race([workbook.commit(), failed]);
     });
   } catch (error) {
-    throw new Error(`Excel export failed: ${error.message}`, { cause: error });
+    throw new Error(`Excel export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

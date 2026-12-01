@@ -70,6 +70,35 @@ function writeAvroFile(records, type, filePath) {
   );
 }
 
+// The names Avro allows for a field
+const AVRO_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/**
+ * Avro names for the columns (#159). Avro allows only [A-Za-z_][A-Za-z0-9_]* as a name,
+ * which ordinary Qlik field names such as Order Date, %Key or 2019 aren't. A name it
+ * allows is kept. In any other, each character it doesn't allow is _, and a leading
+ * digit gets a _ before it: Order Date is Order_Date, and 2019 is _2019. One taken
+ * already, by another column, gets _2, _3 and so on. The names it allows are taken
+ * first, so none of them changes.
+ * @param {Array<string>} columns - The columns' names
+ * @returns {Array<string>} Each column's Avro name, in the same order
+ */
+export function avroFieldNames(columns) {
+  const taken = new Set(columns.filter((name) => AVRO_NAME.test(name)));
+  return columns.map((name) => {
+    if (AVRO_NAME.test(name)) {
+      return name;
+    }
+    const base = name.replace(/[^A-Za-z0-9_]/g, "_").replace(/^(?=[0-9]|$)/, "_");
+    let candidate = base;
+    for (let n = 2; taken.has(candidate); n++) {
+      candidate = `${base}_${n}`;
+    }
+    taken.add(candidate);
+    return candidate;
+  });
+}
+
 /**
  * Export data to Avro format
  * @param {Array<Object>|import("../exportSource.mjs").ExportSource} data - Row objects, or a source of them
@@ -86,27 +115,17 @@ export async function exportToAvro(data, filePath, options = {}) {
   const zoned = zonedTimestampsFor(options);
   const source = sourceOf(data);
   try {
-    if (source.length === 0) {
-      // Create empty Avro file with minimal schema
-      const type = avro.Type.forSchema({
-        type: "record",
-        name: "EmptyRecord",
-        fields: [{ name: "empty", type: "string" }],
-      });
-
-      await writeAvroFile([], type, filePath);
-      return;
-    }
-
-    // Infer schema by scanning all rows to determine compatible types
+    // Infer schema by scanning all rows to determine compatible types. A QVD with no
+    // rows still has its fields, so its file has its schema and no records (#161)
     const columnNames = source.columns;
+    const avroNames = avroFieldNames(columnNames);
     const chunkRows = rowsPerChunk(memoryCost, columnNames.length, options.chunkRows);
 
     // Determine the most compatible type for each column, from all rows
     const columnTypes = await source.columnTypes();
 
     // Determine Avro type for each field based on collected type information
-    const fields = columnNames.map((key) => {
+    const fields = columnNames.map((key, c) => {
       const typeInfo = columnTypes[key];
       let avroType;
 
@@ -134,7 +153,8 @@ export async function exportToAvro(data, filePath, options = {}) {
         avroType = ["null", avroType];
       }
 
-      return { name: key, type: avroType };
+      // The QVD's own name, when Avro's is another, is kept as the field's doc
+      return avroNames[c] === key ? { name: key, type: avroType } : { name: avroNames[c], type: avroType, doc: key };
     });
 
     const type = avro.Type.forSchema(
@@ -153,23 +173,24 @@ export async function exportToAvro(data, filePath, options = {}) {
           // Convert dates to timestamps and ensure type compatibility. Use the
           // schema's columns, so a missing value becomes null and an extra one is left out
           const processedRow = {};
-          columnNames.forEach((key) => {
+          columnNames.forEach((key, c) => {
             const value = row[key];
             const typeInfo = columnTypes[key];
+            const name = avroNames[c];
 
             if (isMissing(value, typeInfo)) {
-              processedRow[key] = null;
+              processedRow[name] = null;
             } else if (typeInfo.hasString) {
               // If schema expects string, convert everything to string
-              processedRow[key] = value instanceof Date ? naiveDateText(value, false) : String(value);
+              processedRow[name] = value instanceof Date ? naiveDateText(value, false) : String(value);
             } else if (value instanceof Date) {
               if (typeInfo.calendarDates) {
-                processedRow[key] = Math.round(value.getTime() / DAY_MS);
+                processedRow[name] = Math.round(value.getTime() / DAY_MS);
               } else {
-                processedRow[key] = zoned ? zoned.instant(value, key) : value.getTime();
+                processedRow[name] = zoned ? zoned.instant(value, key) : value.getTime();
               }
             } else {
-              processedRow[key] = value;
+              processedRow[name] = value;
             }
           });
           yield processedRow;
@@ -180,6 +201,6 @@ export async function exportToAvro(data, filePath, options = {}) {
     await writeAvroFile(processedRows(), type, filePath);
     return zoned?.summary();
   } catch (error) {
-    throw new Error(`Avro export failed: ${error.message}`, { cause: error });
+    throw new Error(`Avro export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

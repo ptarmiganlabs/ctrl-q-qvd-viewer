@@ -51,16 +51,10 @@ export async function exportToParquet(data, filePath, options = {}) {
   const source = sourceOf(data);
   try {
     if (source.length === 0) {
-      // Create empty parquet file with minimal schema
-      const schema = new parquet.ParquetSchema({
-        empty: { type: "UTF8" },
-      });
-
-      await writeFileAtomicallyByPath(filePath, async (tempPath) => {
-        const writer = await parquet.ParquetWriter.openFile(schema, tempPath);
-        await writer.close();
-      });
-      return;
+      // parquetjs refuses to close a file without rows, throwing a string, which read as
+      // "undefined": say why before anything is written (#161). A writer that replaces
+      // parquetjs could write the fields with no rows (#180)
+      throw new Error("a QVD with no rows can't be exported to Parquet: parquetjs, which writes the file, needs at least one row");
     }
 
     // Infer schema by scanning all rows to determine compatible types
@@ -145,6 +139,6 @@ export async function exportToParquet(data, filePath, options = {}) {
     });
     return zoned?.summary();
   } catch (error) {
-    throw new Error(`Parquet export failed: ${error.message}`, { cause: error });
+    throw new Error(`Parquet export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

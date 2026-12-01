@@ -1,6 +1,6 @@
 import { rowsPerChunk } from "../memoryGuard.mjs";
 import { writeChunks, writeFileAtomically } from "./atomicWrite.mjs";
-import { sourceOf } from "../exportSource.mjs";
+import { rowsInColumnOrder, sourceOf } from "../exportSource.mjs";
 
 // Rows turned into JSON text at a time, so a large export never holds the whole
 // file as one string, which V8 caps at about 537 million characters
@@ -13,6 +13,45 @@ export const CHUNK_CELLS = CHUNK_ROWS * 20;
 // What JSON.stringify writes around a chunk's rows, given them as an object's data
 const CHUNK_HEAD = '{\n  "data": [';
 const CHUNK_TAIL = "\n  ]\n}";
+
+/**
+ * A chunk's rows as JSON.stringify(…, null, 2) writes them in the file's data array,
+ * without its brackets: each row an object at a depth of two, its members at three.
+ * A row's values are written in the order of the columns, not of Object.keys(), which
+ * would put integer-like names first (#161). Keys a row has beyond the columns follow
+ * them, and a value JSON.stringify() has no text for, such as undefined, is left out,
+ * as it leaves it out of an object.
+ * @param {Array<Object>} rows - The chunk's rows
+ * @param {Array<string>} columns - The order to write their values in
+ * @param {boolean} uneven - Whether a row may have keys beyond the columns
+ * @returns {string} The text, starting with a line break before the first row
+ */
+export function rowsText(rows, columns, uneven) {
+  const member = (key) => `      ${JSON.stringify(key)}: `;
+  const heads = columns.map(member);
+  const known = new Set(columns);
+  let text = "";
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r];
+    const members = [];
+    for (let c = 0; c < columns.length; c++) {
+      const value = JSON.stringify(row[columns[c]]);
+      if (value !== undefined) {
+        members.push(heads[c] + value);
+      }
+    }
+    if (uneven) {
+      for (const key of Object.keys(row)) {
+        const value = known.has(key) ? undefined : JSON.stringify(row[key]);
+        if (value !== undefined) {
+          members.push(member(key) + value);
+        }
+      }
+    }
+    text += `${r === 0 ? "" : ","}${members.length === 0 ? "\n    {}" : `\n    {\n${members.join(",\n")}\n    }`}`;
+  }
+  return text;
+}
 
 /**
  * Heap a JSON export builds, a chunk of rows at a time, for the memory guard.
@@ -66,18 +105,17 @@ export async function exportToJSON(data, filePath, { chunkRows: rowsOption } = {
         await file.writeFile("]\n}");
         return;
       }
+      // JSON.stringify(), much the faster, wherever a row's own order is the columns'
+      const rowsOf = rowsInColumnOrder(source)
+        ? (chunk) => JSON.stringify({ data: chunk }, null, 2).slice(CHUNK_HEAD.length, -CHUNK_TAIL.length)
+        : (chunk) => rowsText(chunk, source.columns, !source.rowsHoldColumns);
       await writeChunks(file, source, chunkRows, (chunk, start) => {
-        // The chunk's rows in a data array of their own, at the depth the file has
-        // them, without that array's brackets
-        const rows = JSON.stringify({ data: chunk }, null, 2).slice(
-          CHUNK_HEAD.length,
-          -CHUNK_TAIL.length
-        );
+        const rows = rowsOf(chunk);
         return start === 0 ? rows : `,${rows}`;
       });
       await file.writeFile("\n  ]\n}");
     });
   } catch (error) {
-    throw new Error(`JSON export failed: ${error.message}`, { cause: error });
+    throw new Error(`JSON export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

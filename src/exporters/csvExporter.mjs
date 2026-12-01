@@ -109,6 +109,6 @@ export async function exportToCSV(data, filePath, options = {}) {
       });
     });
   } catch (error) {
-    throw new Error(`CSV export failed: ${error.message}`, { cause: error });
+    throw new Error(`CSV export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

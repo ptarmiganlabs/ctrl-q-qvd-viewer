@@ -133,4 +133,39 @@ suite("Profiler Test Suite", () => {
       }
     });
   });
+
+  suite("The profiling QVS script (#160)", () => {
+    test("Every field's values load into one table, named by a column of their own, quoted as Qlik reads them", () => {
+      const field = (fieldName, distributions) => ({
+        fieldName,
+        totalRows: 3,
+        uniqueValues: distributions.length,
+        distributions,
+        truncated: false,
+      });
+      const script = qvdProfiler.generateQvsScript(
+        [
+          field("Size [cm]", [{ value: "x]y", count: 2, percentage: "66.67" }, { value: "a,b", count: 1, percentage: "33.33" }]),
+          field("it's", [{ value: "plain", count: 3, percentage: "100.00" }]),
+        ],
+        "test.qvd",
+        { delimiter: "comma" }
+      );
+      const lines = script.split("\n").filter((line) => line && !line.startsWith("//"));
+
+      assert.deepStrictEqual(lines, [
+        "Distribution:",
+        "LOAD *, 'Size [cm]' AS Field INLINE [",
+        "Value,Count,Percentage",
+        "x]]y,2,66.67",
+        '"a,b",1,33.33',
+        "] (Delimiter is ',');",
+        "Concatenate (Distribution)",
+        "LOAD *, 'it''s' AS Field INLINE [",
+        "Value,Count,Percentage",
+        "plain,3,100.00",
+        "] (Delimiter is ',');",
+      ]);
+    });
+  });
 });

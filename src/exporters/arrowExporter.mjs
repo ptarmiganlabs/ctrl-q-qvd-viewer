@@ -157,23 +157,10 @@ export async function exportToArrow(data, filePath, options = {}) {
   const zoned = zonedTimestampsFor(options);
   const source = sourceOf(data);
   try {
-    const columnNames = source.length > 0 ? source.columns : [];
+    // A QVD with no rows still has its fields: its file has them, each with no values (#161)
+    const columnNames = source.columns;
     const chunkRows = rowsPerChunk(memoryCost, columnNames.length, options.chunkRows);
     const textType = () => new arrow.Dictionary(new arrow.Utf8(), new arrow.Int32());
-
-    if (source.length === 0) {
-      // No rows, and so no columns to type: a column of text named empty, with no
-      // rows, as Parquet and Avro write
-      const schema = new arrow.Schema([new arrow.Field("empty", textType(), true)]);
-      await writeFileAtomically(filePath, async (file) => {
-        const written = new WrittenBytes();
-        const writer = new arrow.RecordBatchFileWriter();
-        writer.reset(written, schema);
-        writer.close();
-        await file.writeFile(written.take());
-      });
-      return;
-    }
 
     // Determine the most compatible type for each column, from all rows
     const columnTypes = await source.columnTypes();
@@ -324,6 +311,6 @@ export async function exportToArrow(data, filePath, options = {}) {
     });
     return zoned?.summary();
   } catch (error) {
-    throw new Error(`Arrow export failed: ${error.message}`, { cause: error });
+    throw new Error(`Arrow export failed: ${error?.message ?? error}`, { cause: error });
   }
 }

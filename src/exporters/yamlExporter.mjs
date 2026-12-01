@@ -1,7 +1,7 @@
 import * as yaml from "js-yaml";
 import { rowsPerChunk } from "../memoryGuard.mjs";
 import { writeChunks, writeFileAtomically } from "./atomicWrite.mjs";
-import { sourceOf } from "../exportSource.mjs";
+import { rowsInColumnOrder, sourceOf } from "../exportSource.mjs";
 
 // Rows turned into YAML text at a time, so a large export never holds the whole
 // file as one string
@@ -97,9 +97,17 @@ export async function exportToYAML(data, filePath, { chunkRows: rowsOption } = {
         await file.writeFile(yaml.dump([], DUMP_OPTIONS));
         return;
       }
+      // A row's values in the order of the columns, not of Object.keys(), which puts
+      // integer-like names first (#161); keys beyond the columns follow, as they were.
+      // Sorted only where a row's own order isn't the columns' already, as sorting each
+      // row made an export of chicago_taxi_rides_2016_01.qvd 5% slower
+      const place = new Map(source.columns.map((column, i) => [column, i]));
+      const options = rowsInColumnOrder(source)
+        ? DUMP_OPTIONS
+        : { ...DUMP_OPTIONS, sortKeys: (a, b) => (place.get(a) ?? Infinity) - (place.get(b) ?? Infinity) || 0 };
       await writeChunks(file, source, chunkRows, (rows, start) => {
         const end = start + rows.length;
-        const text = yaml.dump(rows, DUMP_OPTIONS);
+        const text = yaml.dump(rows, options);
         // Within the file the next chunk's rows follow, so the document doesn't end here.
         // In a list of rows every line starts with "- " or spaces, so only the end marker
         // is "..." alone at a line's start
@@ -109,6 +117,6 @@ export async function exportToYAML(data, filePath, { chunkRows: rowsOption } = {
       });
     });
   } catch (error) {
-    throw new Error(`YAML export failed: ${error.message}`, { cause: error });
+    throw new Error(`YAML export failed: ${error?.message ?? error}`, { cause: error });
   }
 }
