@@ -94,6 +94,52 @@ async function readAll(file) {
 }
 
 /**
+ * A field's reference result with #238 made: a field of one value is constant, not
+ * "Highly Skewed". It has no skew warning, gets back the 5 points that warning cost,
+ * and isn't yellow for it.
+ * @param {object} field - The frozen profiler's result for one field
+ * @returns {object} The result profiling gives since #238
+ */
+function constantNotSkewed(field) {
+  const quality = field.qualityMetrics;
+  const { distribution, completeness, assessment } = quality ?? {};
+  if (distribution?.skewness !== "Highly Skewed" || distribution.maxEntropy !== 0) {
+    return field;
+  }
+  assert.ok(assessment.qualityScore > 0, "a score held at 0 can't say what the warning took off it");
+  const qualityScore = Math.min(100, assessment.qualityScore + 5);
+  // Skew is the last yellow flag: yellow for it alone, the field is green now
+  const yellowForSkewAlone =
+    assessment.color === "yellow" && completeness.nonNullPercentage >= 90 && completeness.fillRate >= 80;
+  return {
+    ...field,
+    qualityMetrics: {
+      ...quality,
+      distribution: { ...distribution, isSkewed: false, skewness: "Constant (one value)" },
+      assessment: {
+        ...assessment,
+        qualityScore,
+        qualityLevel: qualityScore >= 80 ? "Good" : qualityScore >= 50 ? "Fair" : "Poor",
+        warnings: assessment.warnings.filter((warning) => warning !== "Distribution is highly skewed"),
+        color: yellowForSkewAlone ? "green" : assessment.color,
+      },
+    },
+  };
+}
+
+/**
+ * The frozen profiler's results, with the changes made to profiling on purpose since
+ * it was frozen: see test/legacyProfiler/README.md
+ * @param {Array<Object>} data - The rows
+ * @param {Array<string>} fieldNames - The fields
+ * @returns {object} As the frozen profileFields() gives it, changed as profiling was
+ */
+function referenceProfile(data, fieldNames) {
+  const result = legacy.profileFields(data, fieldNames);
+  return { ...result, fields: result.fields.map(constantNotSkewed) };
+}
+
+/**
  * Check that profiling a QVD, field by field, gives the frozen profiler's results
  * on every row read into memory
  * @param {string} file - The QVD
@@ -102,7 +148,7 @@ async function readAll(file) {
 async function assertProfilesAsReference(file, options = {}) {
   const { data, metadata } = await readAll(file);
   for (const { name } of metadata.fields) {
-    const expected = legacy.profileFields(data, [name]).fields[0];
+    const expected = referenceProfile(data, [name]).fields[0];
     const actual = (await profiler.profileFile(file, [name], options)).fields[0];
     assert.deepStrictEqual(actual, expected, `${path.basename(file)}: ${name}`);
   }
@@ -184,7 +230,7 @@ suite("Profiling Identity Test Suite", function () {
 
       const actual = await profiler.profileFile(file, fields);
 
-      assert.deepStrictEqual(actual, legacy.profileFields(data, fields));
+      assert.deepStrictEqual(actual, referenceProfile(data, fields));
     });
 
     test("A field the file doesn't have is profiled as a field of nulls", async () => {
@@ -193,7 +239,7 @@ suite("Profiling Identity Test Suite", function () {
 
       const actual = await profiler.profileFile(file, ["No such field"]);
 
-      assert.deepStrictEqual(actual, legacy.profileFields(data, ["No such field"]));
+      assert.deepStrictEqual(actual, referenceProfile(data, ["No such field"]));
     });
   });
 
@@ -204,7 +250,7 @@ suite("Profiling Identity Test Suite", function () {
      * @param {string} name - What they are, for the message
      */
     function assertAsReference(data, name) {
-      const expected = legacy.profileFields(data, ["v"]).fields[0];
+      const expected = referenceProfile(data, ["v"]).fields[0];
       assert.deepStrictEqual(profiler.profileFields(data, ["v"]).fields[0], expected, name);
       // Statistics and the other analyses on their own, whatever the field's kind
       const kinds = { numeric: true, date: true, string: true };
@@ -331,7 +377,7 @@ suite("Profiling Identity Test Suite", function () {
       );
       assert.deepStrictEqual(
         profiler.profileFields(data, ["v"]).fields[0],
-        legacy.profileFields(data, ["v"]).fields[0]
+        referenceProfile(data, ["v"]).fields[0]
       );
     });
 
@@ -524,7 +570,7 @@ suite("Profiling Identity Test Suite", function () {
       const answer = await profileThroughHandler(file, ["name", "parent_id"]);
 
       assert.strictEqual(answer.command, "profilingResults");
-      assert.deepStrictEqual(answer.results, legacy.profileFields(data, ["name", "parent_id"]));
+      assert.deepStrictEqual(answer.results, referenceProfile(data, ["name", "parent_id"]));
     });
 
     test("A file that can't be read answers with why", async () => {

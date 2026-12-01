@@ -43,7 +43,7 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Data_redundancy",
   },
   evennessScore: {
-    text: "Measure of distribution evenness using Pielou's evenness index (0-100%). Higher scores indicate more uniform distribution.",
+    text: "Measure of distribution evenness using Pielou's evenness index (0-100%). Higher scores indicate more uniform distribution. A field with one value in every row has no spread to measure: it shows 0% and is called Constant.",
     link: "https://en.wikipedia.org/wiki/Species_evenness",
   },
   distributionType: {

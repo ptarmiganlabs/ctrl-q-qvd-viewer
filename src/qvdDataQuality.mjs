@@ -193,6 +193,18 @@ function distributionFrom(shannonEntropy, distinctCount, totalNonNull) {
     };
   }
 
+  // One value in every row isn't spread out, so it can't be skewed either. Its
+  // evenness is 0/0: shown as 0, with the label saying why
+  if (distinctCount === 1) {
+    return {
+      evennessScore: 0,
+      shannonEntropy: 0,
+      maxEntropy: 0,
+      isSkewed: false,
+      skewness: "Constant (one value)",
+    };
+  }
+
   // Maximum entropy occurs when all values are equally distributed
   const maxEntropy = Math.log2(distinctCount);
 

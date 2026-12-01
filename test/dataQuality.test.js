@@ -348,6 +348,23 @@ suite("Data Quality Metrics Test Suite", () => {
       assert.strictEqual(metrics.distribution.skewness, "Very Even");
     });
 
+    test("A field of one value is constant, not skewed, and costs it nothing", () => {
+      const data = Array.from({ length: 100 }, () => ({ field: "Yes" }));
+
+      const metrics = qvdDataQuality.calculateDataQualityMetrics(data, "field", 1, 0);
+
+      assert.strictEqual(metrics.distribution.skewness, "Constant (one value)");
+      assert.strictEqual(metrics.distribution.isSkewed, false);
+      assert.strictEqual(metrics.distribution.evennessScore, 0);
+      assert.ok(
+        metrics.assessment.warnings.every((warning) => !/skewed/i.test(warning)),
+        metrics.assessment.warnings.join("; ")
+      );
+      assert.strictEqual(metrics.assessment.color, "green");
+      // One distinct value of 100 is low cardinality, which is told apart from skew
+      assert.strictEqual(metrics.cardinality.ratio, 0.01);
+    });
+
     test("Highly skewed distribution", () => {
       const data = [
         { field: "A" },
