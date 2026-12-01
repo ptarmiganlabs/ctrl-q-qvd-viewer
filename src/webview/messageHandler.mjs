@@ -4,6 +4,7 @@ import { writeFileSync } from "fs";
 import DataExporter from "../exporters/index.mjs";
 import { describeTimeShifts } from "../exporters/zonedTimestamps.mjs";
 import { profileFile, generateQvsScript } from "../qvdProfiler.mjs";
+import { shownDate } from "../qvdTemporalAnalysis.mjs";
 import { failedRead, isReadError, readLanes } from "../qvdReader.mjs";
 import { getVisualAnalysisHtml } from "./templates/visualAnalysisTemplate.mjs";
 import { markdownText } from "./templates/escaping.mjs";
@@ -481,6 +482,9 @@ export function setupMessageHandler(
             markdownContent += `- **Total Rows:** ${fieldResult.totalRows.toLocaleString()}\n`;
             markdownContent += `- **Unique Values:** ${fieldResult.uniqueValues.toLocaleString()}\n`;
             markdownContent += `- **NULL/Empty:** ${fieldResult.nullCount.toLocaleString()}\n`;
+            if (fieldResult.typeNote) {
+              markdownContent += `\n> ${markdownText(fieldResult.typeNote)}\n`;
+            }
 
             // Add temporal analysis for date fields
             if (
@@ -495,20 +499,11 @@ export function setupMessageHandler(
               markdownContent += `### Date Range\n\n`;
               markdownContent += `| Metric | Value |\n`;
               markdownContent += `|--------|-------|\n`;
-              markdownContent += `| Earliest | ${
-                temporal.range.earliest
-                  ? new Date(temporal.range.earliest)
-                      .toISOString()
-                      .split("T")[0]
-                  : "N/A"
-              } |\n`;
-              markdownContent += `| Latest | ${
-                temporal.range.latest
-                  ? new Date(temporal.range.latest).toISOString().split("T")[0]
-                  : "N/A"
-              } |\n`;
+              markdownContent += `| Earliest | ${shownDate(temporal.range.earliest, temporal.range.timestamps)} |\n`;
+              markdownContent += `| Latest | ${shownDate(temporal.range.latest, temporal.range.timestamps)} |\n`;
               markdownContent += `| Time Span | ${temporal.range.spanDescription} |\n`;
-              markdownContent += `| Format | ${temporal.range.format.formatDescription} |\n`;
+              // A Qlik date's format shows one of the file's values
+              markdownContent += `| Format | ${markdownText(temporal.range.format.formatDescription)} |\n`;
 
               // Yearly distribution
               if (

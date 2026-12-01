@@ -37,7 +37,7 @@ suite("Temporal Analysis Test Suite", () => {
       assert.strictEqual(isDate, true, "Should detect ISO datetime field");
     });
 
-    test("Detect Unix timestamp (milliseconds) field", () => {
+    test("Numbers written as text, such as Unix timestamps, are not dates (#158)", () => {
       const data = [
         { timestamp: "1704067200000" }, // 2024-01-01
         { timestamp: "1704153600000" }, // 2024-01-02
@@ -47,10 +47,10 @@ suite("Temporal Analysis Test Suite", () => {
       ];
 
       const isDate = qvdTemporalAnalysis.isDateField(data, "timestamp");
-      assert.strictEqual(isDate, true, "Should detect timestamp field");
+      assert.strictEqual(isDate, false, "Only a QVD can say a number is a date");
     });
 
-    test("Detect US date format", () => {
+    test("Dates with slashes in an order no value tells are not dates (#158)", () => {
       const data = [
         { date: "1/1/2024" },
         { date: "1/2/2024" },
@@ -60,7 +60,7 @@ suite("Temporal Analysis Test Suite", () => {
       ];
 
       const isDate = qvdTemporalAnalysis.isDateField(data, "date");
-      assert.strictEqual(isDate, true, "Should detect US date format");
+      assert.strictEqual(isDate, false, "No day or month is above 12, so the order isn't guessed");
     });
 
     test("Detect EU date format", () => {
@@ -76,7 +76,7 @@ suite("Temporal Analysis Test Suite", () => {
       assert.strictEqual(isDate, true, "Should detect EU date format");
     });
 
-    test("Detect YYYYMMDD format", () => {
+    test("Eight digits are a number, not a YYYYMMDD date (#158)", () => {
       const data = [
         { date: "20240101" },
         { date: "20240102" },
@@ -86,7 +86,7 @@ suite("Temporal Analysis Test Suite", () => {
       ];
 
       const isDate = qvdTemporalAnalysis.isDateField(data, "date");
-      assert.strictEqual(isDate, true, "Should detect YYYYMMDD format");
+      assert.strictEqual(isDate, false, "Should not read 8-digit numbers as dates");
     });
 
     test("Not detect non-date field", () => {
@@ -201,8 +201,10 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.strictEqual(analysis.range.format.dominantFormat, "ISO_DATE");
-      assert.ok(analysis.range.format.confidence > 90);
+      assert.strictEqual(analysis.range.format.dominantFormat, "YEAR_FIRST");
+      assert.strictEqual(analysis.range.format.formatDescription, "YYYY-MM-DD");
+      assert.strictEqual(analysis.range.format.confidence, 100);
+      assert.strictEqual(analysis.range.timestamps, false);
     });
   });
 

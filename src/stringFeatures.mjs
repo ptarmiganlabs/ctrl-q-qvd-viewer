@@ -9,6 +9,8 @@
  * are its first matching rows, repeats included, and are taken row by row.
  */
 
+import { textDateForm } from "./temporal/dateDetection.mjs";
+
 // A high surrogate followed by a low one: one code point outside the Basic Multilingual Plane
 const SURROGATE_PAIR = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
 
@@ -65,19 +67,10 @@ const PATTERNS = {
     DK: /^\d{6}[-]?\d{4}$/,
     FI: /^\d{6}[-+A]?\d{3}[0-9A-Z]$/,
   },
-
-  // Date patterns
-  dateString: {
-    "ISO 8601": /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?)?$/,
-    "US format": /^\d{1,2}\/\d{1,2}\/\d{2,4}$/,
-    "EU format": /^\d{1,2}\.\d{1,2}\.\d{2,4}$/,
-    "Long format": /^\w{3,9}\s+\d{1,2},?\s+\d{4}$/,
-  },
 };
 
 const PHONE_PATTERNS = Object.entries(PATTERNS.phone);
 const SSN_PATTERNS = Object.entries(PATTERNS.ssn);
-const DATE_PATTERNS = Object.entries(PATTERNS.dateString);
 
 /**
  * The formats whose samples are kept, as the bits of a value's flags, in the
@@ -418,13 +411,12 @@ export class StringStats {
         }
       }
     }
-    for (const [patternName, pattern] of DATE_PATTERNS) {
-      if (pattern.test(trimmed)) {
-        this.#dateString += count;
-        this.#datePatterns.set(patternName, (this.#datePatterns.get(patternName) || 0) + count);
-        formats |= DATE_STRING;
-        break;
-      }
+    // Dates are read as profiling reads them (temporal/dateDetection.mjs), by the form they are written in
+    const dateForm = textDateForm(trimmed);
+    if (dateForm !== null) {
+      this.#dateString += count;
+      this.#datePatterns.set(dateForm, (this.#datePatterns.get(dateForm) || 0) + count);
+      formats |= DATE_STRING;
     }
     return formats;
   }

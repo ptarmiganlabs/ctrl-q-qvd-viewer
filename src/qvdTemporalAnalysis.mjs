@@ -11,24 +11,33 @@ import { detectDateGaps } from "./temporal/gapDetection.mjs";
 import { analyzeTimeSeries } from "./temporal/trendAnalysis.mjs";
 import { summarizeRows } from "./fieldSummary.mjs";
 
-// Re-export detection functions
-export { isDateField, isDateSample } from "./temporal/dateDetection.mjs";
+/**
+ * Whether a field of rows held in memory holds dates, as profiling decides a field's
+ * kind: see Kinds in fieldSummary.mjs
+ * @param {Array<Object>} data - Array of data rows
+ * @param {string} fieldName - Field name to check
+ * @returns {boolean} True if profiling gives it a temporal analysis
+ */
+export function isDateField(data, fieldName) {
+  if (!data || data.length === 0) {
+    return false;
+  }
+  return summarizeRows(data, fieldName).kinds.date;
+}
 
 /**
  * The temporal analysis of a date field, from its summary
  * @param {object} dates - The summary's dates: each distinct date's time and rows, their
- *   distribution, the valid, invalid and null rows, and the first values in row order:
- *   see FieldSummarizer.summary()
+ *   distribution, the valid, invalid and null rows, how they are written and whether
+ *   they are timestamps: see FieldSummarizer.summary()
  * @returns {Object} Temporal analysis results
  */
 export function temporalFrom(dates) {
-  const { validCount, invalidCount, nullCount, totalRows, times, rows, distribution, firstValues } = dates;
+  const { validCount, invalidCount, nullCount, totalRows, times, rows, distribution, format, timestamps } = dates;
 
-  // Check if field is predominantly dates
-  // Use 60% threshold to allow for some invalid entries while still
-  // recognizing the field as temporal
-  const totalNonNull = validCount + invalidCount;
-  if (totalNonNull === 0 || validCount / totalNonNull < 0.6) {
+  // A field is given its kind by its rows, nine in ten of them dates. Rows held in
+  // memory may be analysed as dates whatever their kind, and need a date at least
+  if (validCount === 0) {
     return {
       isDate: false,
       dateCount: validCount,
@@ -41,7 +50,7 @@ export function temporalFrom(dates) {
     isDate: true,
 
     // Date range
-    range: calculateDateRange(times, firstValues),
+    range: calculateDateRange(times, format, timestamps),
 
     // Temporal distribution, by year, month, day of week and quarter
     distribution,
@@ -78,6 +87,21 @@ export function calculateTemporalAnalysis(data, fieldName) {
   }
   const { dates } = summarizeRows(data, fieldName, { kinds: { numeric: false, date: true, string: false } });
   return temporalFrom(dates);
+}
+
+/**
+ * A date of the temporal analysis, as its wall clock: a date is held in its UTC fields,
+ * whatever the time zone (#158). The webview's script has its own copy
+ * @param {string|number|Date|null} date - The date
+ * @param {boolean} timestamps - Whether to show its time of day too
+ * @returns {string} YYYY-MM-DD, or YYYY-MM-DD hh:mm:ss; N/A for none
+ */
+export function shownDate(date, timestamps) {
+  if (date === null || date === undefined) {
+    return "N/A";
+  }
+  const iso = new Date(date).toISOString();
+  return timestamps ? iso.slice(0, 19).replace("T", " ") : iso.slice(0, 10);
 }
 
 /**

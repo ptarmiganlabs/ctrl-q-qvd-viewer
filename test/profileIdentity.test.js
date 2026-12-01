@@ -7,6 +7,15 @@ let QvdReader;
 let QvdDataFrame;
 let QvdDual;
 let legacy;
+let legacyStatistics;
+let legacyStrings;
+let legacyRange;
+let legacyDistribution;
+let legacyGaps;
+let legacyTrends;
+let cellValue;
+let qvdDates;
+let dateDetection;
 let profiler;
 let fieldSummary;
 let columnScan;
@@ -128,15 +137,214 @@ function constantNotSkewed(field) {
 }
 
 /**
+ * A field's values as profiling takes them since #158 and #171, row by row
+ * @param {Array<*>} shown - Each row's value as the reader shows it
+ * @param {Array<*>} raw - Each row's value as qvdjs reads it with duals: "both"; for
+ *   rows held in memory, the values themselves
+ * @param {Array<string>} tags - The field's tags
+ * @returns {{kinds: object, rows: Array<{time: number, timestamp: boolean}|null|undefined>, order: string|null,
+ *   formRows: object, example: string|null, undecided: boolean}} The field's one kind; each row's date,
+ *   null for none, undefined for a row with no value; the order of its dates with slashes, the rows of
+ *   each form of date, the first Qlik date's text, and whether its slashes' order was all it lacked
+ */
+function referenceDates(shown, raw, tags) {
+  const tagged = tags.includes("$date") || tags.includes("$timestamp");
+  const read = shown.map((value, i) => {
+    if (value === null || value === undefined || value === "") {
+      return { kind: "none" };
+    }
+    if (cellValue.isBlank(value)) {
+      return { kind: "blank" };
+    }
+    const numeric = typeof cellValue.toCellValue(value) === "number";
+    const symbol = raw[i];
+    if (symbol instanceof QvdDual || (tagged && typeof symbol === "number")) {
+      const date = qvdDates.qvdDateOf(symbol, tagged);
+      return { kind: "value", numeric, qlik: date, text: symbol instanceof QvdDual ? symbol.text : null };
+    }
+    return { kind: "value", numeric, textDate: dateDetection.readTextDate(value) };
+  });
+  const counted = read.filter((row) => row.kind === "value" || row.kind === "blank");
+  const values = read.filter((row) => row.kind === "value");
+  const rowsOf = (test) => values.filter(test).length;
+  const qlik = rowsOf((row) => row.qlik);
+  const form = (name) => rowsOf((row) => row.textDate?.form === name);
+  const dayFirst = rowsOf((row) => row.textDate?.form === "slashes" && !Number.isNaN(row.textDate.dayFirst));
+  const monthFirst = rowsOf((row) => row.textDate?.form === "slashes" && !Number.isNaN(row.textDate.monthFirst));
+  const order = dayFirst > monthFirst ? "dm" : monthFirst > dayFirst ? "md" : null;
+  const slashes = order === "dm" ? dayFirst : order === "md" ? monthFirst : 0;
+  const formRows = { qlik, yearFirst: form("ymd"), dots: form("dmy"), slashes };
+
+  const withValue = values.length;
+  const share = (rows) => withValue > 0 && rows / withValue >= 0.9;
+  const date = share(qlik + formRows.yearFirst + formRows.dots + slashes);
+  const numeric = !date && share(rowsOf((row) => row.numeric));
+  const kinds = { numeric, date, string: !date && !numeric && withValue > 0 };
+  assert.ok(counted.length >= withValue);
+
+  const rows = read.map((row) => {
+    if (row.kind === "none") {
+      return undefined;
+    }
+    if (row.qlik) {
+      return row.qlik;
+    }
+    if (row.textDate) {
+      const time = dateDetection.textDateTime(row.textDate, order);
+      return Number.isNaN(time) ? null : { time, timestamp: row.textDate.time };
+    }
+    return null;
+  });
+  const example = values.find((row) => row.qlik && row.text !== null)?.text ?? null;
+  const undecided = order === null && dayFirst > 0 && share(qlik + formRows.yearFirst + formRows.dots + dayFirst);
+  return { kinds, rows, order, formRows, example, undecided };
+}
+
+/**
+ * A field's temporal analysis since #158: the frozen profiler's range, distribution,
+ * gaps and trends of the dates the rows hold now, as wall clocks, and how they are written
+ * @param {ReturnType<typeof referenceDates>} dates - The field's dates, row by row
+ * @param {Array<string>} tags - The field's tags
+ * @returns {object} The temporal analysis
+ */
+function referenceTemporal({ rows, order, formRows, example }, tags) {
+  const valid = rows.filter((row) => row);
+  const nullCount = rows.filter((row) => row === undefined).length;
+  const invalidDateCount = rows.filter((row) => row === null).length;
+  if (valid.length === 0) {
+    return { isDate: false, dateCount: 0, invalidDateCount, nullCount };
+  }
+  const timestamps = tags.includes("$timestamp") || valid.some((row) => row.timestamp);
+  const dates = valid.map((row) => new Date(row.time));
+  // The frozen distribution buckets a date by its local year, month and weekday: a date
+  // whose getters for them give the wall clock's. A Date with the same local fields won't
+  // do, as a time zone may have skipped the day: Kiritimati skipped 31 December 1994
+  const asWallClock = (date) => ({
+    getFullYear: () => date.getUTCFullYear(),
+    getMonth: () => date.getUTCMonth(),
+    getDay: () => date.getUTCDay(),
+  });
+
+  const { qlik, yearFirst, dots, slashes } = formRows;
+  const formatCounts = { QLIK: qlik, YEAR_FIRST: yearFirst, DAY_FIRST_DOTS: dots, SLASHES: slashes };
+  const [dominantFormat, most] = Object.entries(formatCounts).reduce((best, entry) => (entry[1] > best[1] ? entry : best), ["NONE", 0]);
+  const timed = timestamps ? " with time" : "";
+  const slashForm = order === "dm" ? "D/M/YYYY" : "M/D/YYYY";
+  const formatDescription = {
+    QLIK: `Qlik ${timestamps ? "timestamp" : "date"}${example === null ? "" : `, shown as ${example}`}`,
+    YEAR_FIRST: `YYYY-MM-DD${timed}`,
+    DAY_FIRST_DOTS: `D.M.YYYY${timed}`,
+    SLASHES: `${slashForm}${timed}`,
+  }[dominantFormat];
+  const format = { dominantFormat, formatDescription, formatCounts, confidence: (most / (qlik + yearFirst + dots + slashes)) * 100 };
+
+  return {
+    isDate: true,
+    range: { ...legacyRange.calculateDateRange(dates, []), format, timestamps },
+    distribution: legacyDistribution.calculateTemporalDistribution(dates.map(asWallClock)),
+    gaps: legacyGaps.detectDateGaps(dates),
+    trends: legacyTrends.analyzeTimeSeries(dates),
+    quality: {
+      nullCount,
+      invalidDateCount,
+      validDateCount: valid.length,
+      totalRows: rows.length,
+      validPercentage: (valid.length / rows.length) * 100,
+    },
+  };
+}
+
+/**
+ * String analysis's date strings since #158, counted as the frozen profiler counts its
+ * formats: in the values that aren't null or "", text dates read as profiling reads them
+ * @param {object} strings - The frozen string analysis
+ * @param {Array<*>} shown - Each row's value as the reader shows it
+ * @returns {object} The string analysis, its date strings counted again
+ */
+function referenceDateStrings(strings, shown) {
+  const texts = shown.filter((value) => value !== null && value !== undefined && value !== "").map(String);
+  let count = 0;
+  const samples = [];
+  const patterns = new Map();
+  for (const text of texts) {
+    const form = dateDetection.textDateForm(text.trim());
+    if (form !== null) {
+      count++;
+      patterns.set(form, (patterns.get(form) || 0) + 1);
+      if (samples.length < 5) {
+        samples.push(text.trim());
+      }
+    }
+  }
+  const dateString = {
+    count,
+    percentage: parseFloat(((count / texts.length) * 100).toFixed(1)),
+    samples,
+    patternBreakdown: Object.fromEntries(patterns),
+  };
+  return { ...strings, formatDetection: { ...strings.formatDetection, dateString } };
+}
+
+/**
+ * A field's reference result with #158 and #171 made: one kind of analysis at most,
+ * decided from every row; Qlik dates from the field's tags and duals, text dates read
+ * strictly, never a number; the order of dates with slashes told by the field, never
+ * guessed; and dates as wall clocks
+ * @param {object} field - The frozen profiler's result for one field
+ * @param {Array<Object>} data - The rows, as the reader shows them
+ * @param {{raw?: Array<*>, tags?: Array<string>}} [qvd] - For a QVD's field, its values
+ *   read with duals, and its tags
+ * @returns {object} The result profiling gives since #158 and #171
+ */
+function oneKindWithDates(field, data, { raw, tags = [] } = {}) {
+  const name = field.fieldName;
+  const shown = data.map((row) => row[name]);
+  const dates = referenceDates(shown, raw ?? shown, tags);
+  const { kinds } = dates;
+  return {
+    ...field,
+    isNumeric: kinds.numeric,
+    statistics: kinds.numeric ? legacyStatistics.calculateStatistics(data, name) : null,
+    isDate: kinds.date,
+    temporalAnalysis: kinds.date ? referenceTemporal(dates, tags) : null,
+    isString: kinds.string,
+    stringAnalysis: kinds.string ? referenceDateStrings(legacyStrings.calculateStringAnalysis(data, name), shown) : null,
+    typeNote: dates.undecided ? profiler.UNDECIDED_DATE_ORDER_NOTE : null,
+  };
+}
+
+/**
  * The frozen profiler's results, with the changes made to profiling on purpose since
  * it was frozen: see test/legacyProfiler/README.md
  * @param {Array<Object>} data - The rows
  * @param {Array<string>} fieldNames - The fields
+ * @param {{raw: Object<string, Array<*>>, tags: Object<string, Array<string>>}} [qvd] - For a
+ *   QVD's fields, each one's values read with duals, and its tags
  * @returns {object} As the frozen profileFields() gives it, changed as profiling was
  */
-function referenceProfile(data, fieldNames) {
+function referenceProfile(data, fieldNames, qvd) {
   const result = legacy.profileFields(data, fieldNames);
-  return { ...result, fields: result.fields.map(constantNotSkewed) };
+  return {
+    ...result,
+    fields: result.fields.map((field) =>
+      constantNotSkewed(
+        oneKindWithDates(field, data, { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] })
+      )
+    ),
+  };
+}
+
+/**
+ * A QVD's fields as the reference takes them: each one's values read with duals, and its tags
+ * @param {string} file - The QVD
+ * @param {object} metadata - Its header, as the reader gives it
+ * @returns {Promise<{raw: Object<string, Array<*>>, tags: Object<string, Array<string>>}>} The fields
+ */
+async function qvdFieldsOf(file, metadata) {
+  const df = await QvdDataFrame.fromQvd(file, { allowedDir: path.dirname(file), duals: "both" });
+  const raw = Object.fromEntries(df.columns.map((name, index) => [name, df.data.map((row) => row[index])]));
+  const tags = Object.fromEntries(metadata.fields.map((field) => [field.name, field.tags ?? []]));
+  return { raw, tags };
 }
 
 /**
@@ -147,8 +355,9 @@ function referenceProfile(data, fieldNames) {
  */
 async function assertProfilesAsReference(file, options = {}) {
   const { data, metadata } = await readAll(file);
+  const qvd = await qvdFieldsOf(file, metadata);
   for (const { name } of metadata.fields) {
-    const expected = referenceProfile(data, [name]).fields[0];
+    const expected = referenceProfile(data, [name], qvd).fields[0];
     const actual = (await profiler.profileFile(file, [name], options)).fields[0];
     assert.deepStrictEqual(actual, expected, `${path.basename(file)}: ${name}`);
   }
@@ -161,6 +370,15 @@ suite("Profiling Identity Test Suite", function () {
     QvdReader = await require("../src/qvdReader.cjs");
     ({ QvdDataFrame, QvdDual } = await import("qvdjs"));
     legacy = await import("./legacyProfiler/qvdProfiler.mjs");
+    legacyStatistics = await import("./legacyProfiler/qvdStatistics.mjs");
+    legacyStrings = await import("./legacyProfiler/qvdStringAnalysis.mjs");
+    legacyRange = await import("./legacyProfiler/temporal/dateRange.mjs");
+    legacyDistribution = await import("./legacyProfiler/temporal/distribution.mjs");
+    legacyGaps = await import("./legacyProfiler/temporal/gapDetection.mjs");
+    legacyTrends = await import("./legacyProfiler/temporal/trendAnalysis.mjs");
+    cellValue = await import("../src/cellValue.mjs");
+    qvdDates = await import("../src/qvdDates.mjs");
+    dateDetection = await import("../src/temporal/dateDetection.mjs");
     profiler = await import("../src/qvdProfiler.mjs");
     fieldSummary = await import("../src/fieldSummary.mjs");
     columnScan = await import("../src/columnScan.mjs");
@@ -225,12 +443,12 @@ suite("Profiling Identity Test Suite", function () {
 
     test("Several fields are profiled one after another, each as on its own", async () => {
       const file = path.join(testData, "lego", "sets.qvd");
-      const { data } = await readAll(file);
+      const { data, metadata } = await readAll(file);
       const fields = ["name", "year", "num_parts"];
 
       const actual = await profiler.profileFile(file, fields);
 
-      assert.deepStrictEqual(actual, referenceProfile(data, fields));
+      assert.deepStrictEqual(actual, referenceProfile(data, fields, await qvdFieldsOf(file, metadata)));
     });
 
     test("A field the file doesn't have is profiled as a field of nulls", async () => {
@@ -331,7 +549,7 @@ suite("Profiling Identity Test Suite", function () {
         async (summarizer) => {
           reads++;
           for (let offset = 0; offset < codes.length; offset += 64) {
-            await summarizer.takeAsync(codes.subarray(offset, offset + 64), symbols, offset);
+            await summarizer.takeAsync(codes.subarray(offset, offset + 64), symbols);
           }
         }
       );
@@ -366,7 +584,7 @@ suite("Profiling Identity Test Suite", function () {
         { kinds: { numeric: false, date: true, string: false }, totalRows: data.length, symbolCount: symbols.length },
         async (summarizer, pass) => {
           passes.push(pass);
-          await summarizer.takeAsync(codes, symbols, 0);
+          await summarizer.takeAsync(codes, symbols);
         }
       );
 
@@ -508,7 +726,7 @@ suite("Profiling Identity Test Suite", function () {
         kinds: { numeric: true, date: false, string: false },
       });
       assert.strictEqual(await summarizer.nextPassAsync(), 1);
-      await summarizer.takeAsync(codes, symbols, 0);
+      await summarizer.takeAsync(codes, symbols);
       const controller = new AbortController();
       controller.abort();
 
@@ -565,12 +783,12 @@ suite("Profiling Identity Test Suite", function () {
 
     test("Profiling the file's fields answers with their results", async () => {
       const file = path.join(testData, "lego", "themes.qvd");
-      const { data } = await readAll(file);
+      const { data, metadata } = await readAll(file);
 
       const answer = await profileThroughHandler(file, ["name", "parent_id"]);
 
       assert.strictEqual(answer.command, "profilingResults");
-      assert.deepStrictEqual(answer.results, referenceProfile(data, ["name", "parent_id"]));
+      assert.deepStrictEqual(answer.results, referenceProfile(data, ["name", "parent_id"], await qvdFieldsOf(file, metadata)));
     });
 
     test("A file that can't be read answers with why", async () => {

@@ -7,6 +7,7 @@ import {
 } from "../assetLoader.mjs";
 import { escapeHtml, html, scriptJson } from "./escaping.mjs";
 import { createHelpIconHtml } from "../qualityMetricHelp.mjs";
+import { shownDate } from "../../qvdTemporalAnalysis.mjs";
 
 /**
  * Generate HTML for visual analysis webview. The page loads nothing of the
@@ -572,26 +573,20 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                     Earliest
                     ${createHelpIconHtml("temporalEarliest")}
                 </span>
-                <span class="stat-value">${
-                  fieldResult.temporalAnalysis.range.earliest
-                    ? new Date(fieldResult.temporalAnalysis.range.earliest)
-                        .toISOString()
-                        .split("T")[0]
-                    : "N/A"
-                }</span>
+                <span class="stat-value">${shownDate(
+                  fieldResult.temporalAnalysis.range.earliest,
+                  fieldResult.temporalAnalysis.range.timestamps
+                )}</span>
             </div>
             <div class="stat-item">
                 <span class="stat-label">
                     Latest
                     ${createHelpIconHtml("temporalLatest")}
                 </span>
-                <span class="stat-value">${
-                  fieldResult.temporalAnalysis.range.latest
-                    ? new Date(fieldResult.temporalAnalysis.range.latest)
-                        .toISOString()
-                        .split("T")[0]
-                    : "N/A"
-                }</span>
+                <span class="stat-value">${shownDate(
+                  fieldResult.temporalAnalysis.range.latest,
+                  fieldResult.temporalAnalysis.range.timestamps
+                )}</span>
             </div>
             <div class="stat-item">
                 <span class="stat-label">
@@ -794,6 +789,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
         ? html`
     <div style="background-color: var(--vscode-textBlockQuote-background); border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 15px; margin-bottom: 20px;">
         <h2 style="margin: 0 0 15px 0; font-size: 1.2em;">📝 String Analysis</h2>
+        ${fieldResult.typeNote ? html`<p style="margin: 0 0 15px 0; color: var(--vscode-descriptionForeground);">ℹ️ ${fieldResult.typeNote}</p>` : ""}
         
         <h3 style="margin: 0 0 10px 0; font-size: 1em; color: var(--vscode-descriptionForeground);">Length Statistics</h3>
         <div class="stats-container" style="margin-bottom: 15px;">

@@ -61,8 +61,10 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
     - Distribution metrics (quartiles, percentiles, skewness, kurtosis)
     - Outlier detection using 1.5 × IQR method
     - Histogram visualization for numeric distributions
+  - Each field gets one kind of analysis, decided from all of its rows: dates, numbers or text
   - **Temporal Analysis for Date/Time Fields** (Beta):
-    - Automatic detection of date, timestamp, and time fields
+    - Qlik dates and timestamps found from the QVD's field tags and dual values, and text dates read in a few strict forms. A number on its own is never taken for a date
+    - Dates shown as they are in the file, whatever your time zone
     - Time range analysis (earliest, latest, span, missing values)
     - Temporal pattern detection (daily, weekly, monthly, quarterly, yearly)
     - Distribution visualizations across different time granularities

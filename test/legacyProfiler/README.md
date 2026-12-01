@@ -17,3 +17,11 @@ applies to these modules' results before they are compared:
 
 - #238: a field of one value is constant, not "Highly Skewed": no skew warning, the 5
   points that warning cost given back, and not yellow for it.
+- #158 and #171: a field gets one kind of analysis at most, decided from all of its rows,
+  in the order dates, numbers, text, each at nine in ten of the rows with a value. A Qlik
+  date comes from the field's `$date`/`$timestamp` tags or its duals, never a plain number;
+  text dates are read strictly (`src/temporal/dateDetection.mjs`), with the order of dates
+  with slashes told by the field, never guessed; and dates are wall clocks, bucketed by
+  their UTC fields. String analysis counts date strings the same way. `oneKindWithDates()`
+  makes the frozen results so: a date field's range, distribution, gaps and trends are the
+  frozen modules' own, of the dates its rows hold now.

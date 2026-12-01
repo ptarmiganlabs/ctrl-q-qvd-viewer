@@ -27,6 +27,9 @@ import { nextTurn } from "./memoryGuard.mjs";
 const FIRST_SERIAL = -693593;
 const LAST_SERIAL = 2958465;
 
+// The serial of the first day of the year 1000, from which a year has four digits
+const FOUR_DIGIT_YEARS = -328716;
+
 // Milliseconds in a day
 const DAY_MS = 86400000;
 
@@ -51,6 +54,29 @@ function takePart(parts, candidates) {
 }
 
 /**
+ * The numbers text holds: each run of the digits 0 to 9, as a number
+ * @param {string} text - The text
+ * @returns {Array<number>} The numbers, in the order they come in
+ */
+function numbersIn(text) {
+  const numbers = [];
+  let number = -1;
+  for (let i = 0; i < text.length; i++) {
+    const digit = text.charCodeAt(i) - 48;
+    if (digit >= 0 && digit <= 9) {
+      number = number < 0 ? digit : number * 10 + digit;
+    } else if (number >= 0) {
+      numbers.push(number);
+      number = -1;
+    }
+  }
+  if (number >= 0) {
+    numbers.push(number);
+  }
+  return numbers;
+}
+
+/**
  * What a dual's text shows of the date its number is: its year, month and day, each
  * as a number, and maybe its time, as the hour and minute
  * @param {string} text - The dual's text
@@ -59,7 +85,7 @@ function takePart(parts, candidates) {
  *   its time, or neither
  */
 function whatTextShows(text, date) {
-  const parts = (text.match(/\d+/g) ?? []).map(Number);
+  const parts = numbersIn(text);
   const day = [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()];
   if (!day.every((part) => takePart(parts, [part]))) {
     return null;
@@ -114,6 +140,67 @@ export function dateTimeOf(value) {
 }
 
 /**
+ * Whether text can show a date, as whatTextShows() reads it: three runs of digits, for
+ * the year, month and day, one of them four digits long or more for a year from 1000
+ * @param {string} text - The text
+ * @param {boolean} longYear - Whether the year has four digits
+ * @returns {boolean} True if it can
+ */
+function canShowDate(text, longYear) {
+  let runs = 0;
+  let run = 0;
+  let longest = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 48 && code <= 57) {
+      if (run++ === 0) {
+        runs++;
+      }
+      if (run > longest) {
+        longest = run;
+      }
+    } else {
+      run = 0;
+    }
+  }
+  return runs >= 3 && (!longYear || longest >= 4);
+}
+
+/**
+ * A value as a date of a field, on its own
+ * @param {*} value - A value that counts, as qvdjs reads it with duals: "both"
+ * @param {boolean} tagged - Whether the field is tagged $date or $timestamp
+ * @param {boolean} [timestampsKnown] - Whether the field is known to hold timestamps
+ *   already, which spares reading a tagged dual's text for a time of day
+ * @returns {{time: number, timestamp: boolean}|null} Its time, as dateTimeOf() gives it,
+ *   and whether it has or shows a time of day; null for a value that isn't a date
+ */
+export function qvdDateOf(value, tagged, timestampsKnown = false) {
+  // A field tagged as dates may hold a serial without text
+  const serial = value instanceof QvdDual ? value.number : tagged ? value : null;
+  if (!(typeof serial === "number" && serial >= FIRST_SERIAL && serial <= LAST_SERIAL)) {
+    return null;
+  }
+  // Untagged, a dual's text must show its date, which takes three numbers and the year's digits
+  if (!tagged && !canShowDate(value.text, serial >= FOUR_DIGIT_YEARS)) {
+    return null;
+  }
+  const date = qlikSerialToDate(serial);
+  // A time of day in the value itself makes a timestamp, even where the text shows only the day
+  let timestamp = date.getTime() % DAY_MS !== 0;
+  // Untagged, a dual's text must show its date. Tagged or not, text that shows a time of
+  // day makes a timestamp
+  if (value instanceof QvdDual && !(tagged && (timestampsKnown || timestamp))) {
+    const shows = whatTextShows(value.text, date);
+    if (shows === null && !tagged) {
+      return null;
+    }
+    timestamp ||= shows === "timestamp";
+  }
+  return { time: date.getTime(), timestamp };
+}
+
+/**
  * Take one more value of a column: a date of its kind, or the end of its dates
  * The outcome for a column doesn't depend on the order its values come in, nor on a
  * value taken twice.
@@ -123,30 +210,15 @@ export function dateTimeOf(value) {
  *   column holds no dates
  */
 export function takeDateValue(column, value) {
-  // A field tagged as dates may hold a serial without text
-  const serial = value instanceof QvdDual ? value.number : column.tagged ? value : null;
-  if (!(typeof serial === "number" && serial >= FIRST_SERIAL && serial <= LAST_SERIAL)) {
+  const date = qvdDateOf(value, column.tagged, column.timestamps);
+  if (date === null) {
     column.holdsDates = false;
     return null;
   }
-  const date = qlikSerialToDate(serial);
-  // Untagged, a dual's text must show its date. Tagged or not, text that shows a time
-  // of day makes timestamps
-  if (value instanceof QvdDual && !(column.tagged && column.timestamps)) {
-    const shows = whatTextShows(value.text, date);
-    if (shows === null && !column.tagged) {
-      column.holdsDates = false;
-      return null;
-    }
-    if (shows === "timestamp") {
-      column.timestamps = true;
-    }
-  }
-  // So does a time of day in the value itself, even where the text shows only the day
-  if (date.getTime() % DAY_MS !== 0) {
+  if (date.timestamp) {
     column.timestamps = true;
   }
-  return date.getTime();
+  return date.time;
 }
 
 /**

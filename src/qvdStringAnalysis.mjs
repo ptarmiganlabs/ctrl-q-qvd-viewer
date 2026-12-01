@@ -6,50 +6,19 @@
  */
 
 import { summarizeRows } from "./fieldSummary.mjs";
-import { sampleOf } from "./profileSample.mjs";
 
 /**
- * Detect if sampled values are predominantly strings (non-numeric)
- * @param {Array<*>} values - A field's values at the rows sampleOf() looks at
- * @param {number} threshold - Percentage threshold for string values (default: 0.8)
- * @returns {boolean} True if they are predominantly strings
- */
-export function isStringSample(values, threshold = 0.8) {
-  let stringCount = 0;
-  let nonNullCount = 0;
-
-  for (const value of values) {
-    if (value !== null && value !== undefined && value !== "") {
-      nonNullCount++;
-      // Check if it's a string and not a pure number
-      const strValue = String(value);
-      const num = Number(value);
-      if (isNaN(num) || !isFinite(num) || strValue !== num.toString()) {
-        stringCount++;
-      }
-    }
-  }
-
-  if (nonNullCount === 0) {
-    return false;
-  }
-
-  return stringCount / nonNullCount >= threshold;
-}
-
-/**
- * Detect if a field is a string field (non-numeric)
- * About a thousand rows, spread over the field, are looked at: see profileSample.mjs
+ * Whether a field of rows held in memory is text, as profiling decides a field's kind:
+ * see Kinds in fieldSummary.mjs
  * @param {Array<Object>} data - Array of data rows
  * @param {string} fieldName - Field name to check
- * @param {number} threshold - Percentage threshold for string values (default: 0.8)
- * @returns {boolean} True if field is predominantly string
+ * @returns {boolean} True if profiling gives it a string analysis
  */
-export function isStringField(data, fieldName, threshold = 0.8) {
+export function isStringField(data, fieldName) {
   if (!data || data.length === 0) {
     return false;
   }
-  return isStringSample(sampleOf(data, fieldName), threshold);
+  return summarizeRows(data, fieldName).kinds.string;
 }
 
 /**

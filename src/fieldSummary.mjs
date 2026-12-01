@@ -1,6 +1,7 @@
+import { QvdDual } from "qvdjs";
 import { isBlank, toCellValue } from "./cellValue.mjs";
-import { parseDate } from "./temporal/dateDetection.mjs";
-import { sampleStep } from "./profileSample.mjs";
+import { TEXT_DATE_FORMS, dayMonthOrder, readTextDate, textDateFormName, textDateTime } from "./temporal/dateDetection.mjs";
+import { dateColumnOf, qvdDateOf } from "./qvdDates.mjs";
 import { StringStats } from "./stringFeatures.mjs";
 import { STEP, atPositions, drain, groupNumbers, histogramOf, modesOf } from "./sortedNumbers.mjs";
 import { DateDistribution } from "./temporal/distribution.mjs";
@@ -16,8 +17,8 @@ import { nextTurn } from "./memoryGuard.mjs";
  * rows. The results are those profiling every row in memory gives, number for
  * number, which is why the field is read two or three times:
  *
- * 1. Each value's rows, and in row order the sum of the numbers, the rows that
- *    tell the field's kind, and the first values for the date format.
+ * 1. Each value's rows, what each value is as a number and as a date, and in row
+ *    order the sum of the numbers. At its end, the field's one kind of analysis.
  * 2. In row order again, each distinct value at its first row, now that its rows
  *    are known: the distribution, the duplicates and the evenness, string
  *    analysis and dates, all in the order values first occur, as a profile of
@@ -52,8 +53,20 @@ const NUMERIC = 16; // a number to statistics
 const CODE_SEEN = 1;
 const GROUP_SEEN = 2;
 
-// Values in row order kept for the date format, as detectDateFormat() looks at them
-const FIRST_VALUES = 100;
+// What a value is as a date, as the bits of its date form (#158)
+const QLIK_DATE = 1; // a Qlik date: a dual, or a number of a field tagged as dates
+const YEAR_FIRST = 2; // text, 2023-03-15
+const DAY_FIRST_DOTS = 4; // text, 15.03.2023
+const SLASHES_DAY_FIRST = 8; // text with slashes, a date read day first
+const SLASHES_MONTH_FIRST = 16; // text with slashes, a date read month first
+const TIME_OF_DAY = 32; // a timestamp: it has a time of day, or shows one
+const ONE_ORDER = QLIK_DATE | YEAR_FIRST | DAY_FIRST_DOTS;
+
+/**
+ * The share of a field's rows with a value, blank text aside, that must be dates for
+ * it to get a temporal analysis, or numbers for it to get statistics
+ */
+export const KIND_SHARE = 0.9;
 
 // A chunk's work runs this long, at most, before it lets the event loop run: a
 // value's first row costs from a microsecond to tens, for a text's analysis
@@ -298,7 +311,9 @@ function unknownCode(code, symbolCount) {
 }
 
 /**
- * The kinds of analysis a field gets
+ * The kinds of analysis a field gets. Decided from its rows, it is one at most, in this
+ * order (#171): dates, when nine in ten of its rows with a value are dates; numbers,
+ * when nine in ten are numbers; otherwise text. Blank text and nulls don't count.
  * @typedef {{numeric: boolean, date: boolean, string: boolean}} Kinds
  */
 
@@ -309,7 +324,6 @@ export class FieldSummarizer {
   #totalRows;
   #symbolCount;
   #toValue;
-  #decideKinds;
   #kinds;
   #seeds;
   #hashPair;
@@ -348,9 +362,6 @@ export class FieldSummarizer {
   #statNullRows = 0;
   #numericRows = 0;
   #sum = 0;
-  #step;
-  #sample = [];
-  #firstValues = [];
   #negativeZeros = 0;
   #positiveZeros = 0;
 
@@ -382,7 +393,15 @@ export class FieldSummarizer {
   #zeroSigns = null;
   #zeroRow = 0;
 
-  // Dates
+  // Dates: each code's date form and time, from pass 1, and the field's. A date with
+  // slashes has its time read day first, unless that is no date
+  #dateColumn;
+  #dateForms = null;
+  #formRows = null;
+  #dateOrder = null;
+  #undecidedOrder = false;
+  #qlikExample = null;
+  #timestamps = false;
   #dates = false;
   #times = null;
   #validDates = 0;
@@ -400,9 +419,10 @@ export class FieldSummarizer {
    * @param {number} options.symbolCount - Codes it may hold, from 0
    * @param {function(*): *} [options.toValue] - A code's value as profiling takes it,
    *   from the value a chunk holds for it; as it is unless said
-   * @param {function(Array<*>): Kinds} [options.decideKinds] - The kinds of analysis, from
-   *   the values at the rows profileSample.mjs looks at
-   * @param {Kinds} [options.kinds] - The kinds of analysis, whatever the rows
+   * @param {Array<string>} [options.fieldTags] - The field's tags in its QVD: $date and
+   *   $timestamp say its numbers are dates
+   * @param {Kinds} [options.kinds] - The kinds of analysis, whatever the rows; decided
+   *   from them unless said
    * @param {number} [options.maxUniqueValues] - Entries the distribution keeps
    * @param {Array<number>} [options.seeds] - The text hash's seeds
    * @param {function(string, number, number, Uint32Array): void} [options.hashPair] - The text hash,
@@ -414,7 +434,7 @@ export class FieldSummarizer {
     totalRows,
     symbolCount,
     toValue = (value) => value,
-    decideKinds,
+    fieldTags = [],
     kinds,
     maxUniqueValues = 1000,
     seeds = SEEDS,
@@ -430,12 +450,11 @@ export class FieldSummarizer {
     this.#totalRows = totalRows;
     this.#symbolCount = Math.max(0, symbolCount);
     this.#toValue = toValue;
-    this.#decideKinds = decideKinds;
+    this.#dateColumn = dateColumnOf(fieldTags);
     this.#kinds = kinds ?? null;
     this.#seeds = seeds;
     this.#hashPair = hashTexts;
     this.#exactText = exactText;
-    this.#step = sampleStep(totalRows);
     this.#top = new TopEntries(maxUniqueValues);
     this.#counts = new Uint32Array(this.#symbolCount);
     this.#tags = new Uint8Array(this.#symbolCount);
@@ -526,10 +545,9 @@ export class FieldSummarizer {
    * Take a chunk of rows, in row order, for the pass nextPass() named
    * @param {ArrayLike<number>} codes - One code per row, negative for null
    * @param {ArrayLike<*>} symbols - The values the codes stand for, by code
-   * @param {number} offset - The chunk's first row
    */
-  take(codes, symbols, offset) {
-    drain(this.#takeSteps(codes, symbols, offset));
+  take(codes, symbols) {
+    drain(this.#takeSteps(codes, symbols));
   }
 
   /**
@@ -537,12 +555,11 @@ export class FieldSummarizer {
    * rows take their time
    * @param {ArrayLike<number>} codes - One code per row, negative for null
    * @param {ArrayLike<*>} symbols - The values the codes stand for, by code
-   * @param {number} offset - The chunk's first row
    * @param {AbortSignal} [signal] - Gives the chunk up between slices
    * @returns {Promise<void>} Resolves once the chunk is taken
    */
-  async takeAsync(codes, symbols, offset, signal) {
-    const steps = this.#takeSteps(codes, symbols, offset);
+  async takeAsync(codes, symbols, signal) {
+    const steps = this.#takeSteps(codes, symbols);
     while (!steps.next().done) {
       await nextTurn();
       signal?.throwIfAborted();
@@ -550,28 +567,22 @@ export class FieldSummarizer {
   }
 
   /**
-   * Take rows that are all null, in row order, for the pass nextPass() named: in time
-   * for the rows the kind is told from, not for every row
+   * Take rows that are all null, for the pass nextPass() named
    * @param {number} count - Rows
-   * @param {number} offset - The first of them
    */
-  takeNulls(count, offset) {
+  takeNulls(count) {
     if (this.#pass !== 1) {
       // Nulls add nothing to the later passes
       return;
     }
     this.#nullRows += count;
     this.#statNullRows += count;
-    const step = this.#step;
-    for (let row = Math.ceil(offset / step) * step; row < offset + count; row += step) {
-      this.#sample.push(null);
-    }
   }
 
-  *#takeSteps(codes, symbols, offset) {
+  *#takeSteps(codes, symbols) {
     this.#sliceStart = performance.now();
     if (this.#pass === 1) {
-      yield* this.#take1(codes, symbols, offset);
+      yield* this.#take1(codes, symbols);
     } else if (this.#pass === 2) {
       yield* this.#take2(codes, symbols);
     } else if (this.#pass === 3) {
@@ -588,10 +599,9 @@ export class FieldSummarizer {
     return true;
   }
 
-  *#take1(codes, symbols, offset) {
+  *#take1(codes, symbols) {
     const counts = this.#counts;
     const tags = this.#tags;
-    const step = this.#step;
     for (let i = 0; i < codes.length; i++) {
       const code = codes[i];
       let tag = NULLISH | STAT_NULL;
@@ -618,12 +628,6 @@ export class FieldSummarizer {
         this.#numericRows++;
         this.#sum += this.#numbers[code];
       }
-      if ((offset + i) % step === 0) {
-        this.#sample.push(code < 0 ? null : this.#toValue(symbols[code]));
-      }
-      if (tag & VALUE && this.#firstValues.length < FIRST_VALUES) {
-        this.#firstValues.push(this.#toValue(symbols[code]));
-      }
     }
   }
 
@@ -639,6 +643,7 @@ export class FieldSummarizer {
       if (isBlank(value)) {
         tag |= STAT_NULL;
       } else {
+        this.#takeDateForm(code, symbol, value);
         const number = toCellValue(value);
         if (typeof number === "number") {
           tag |= NUMERIC;
@@ -674,6 +679,110 @@ export class FieldSummarizer {
         this.#addText(code, String(value));
       }
     }
+  }
+
+  // What a value is as a date: a Qlik date, by the field's tags and the dual's number,
+  // or text in one of the forms read (temporal/dateDetection.mjs)
+  #takeDateForm(code, symbol, value) {
+    let form = 0;
+    let time = NaN;
+    if (symbol instanceof QvdDual || (this.#dateColumn.tagged && typeof symbol === "number")) {
+      const date = qvdDateOf(symbol, this.#dateColumn.tagged, this.#dateColumn.timestamps);
+      if (date !== null) {
+        form = QLIK_DATE | (date.timestamp ? TIME_OF_DAY : 0);
+        time = date.time;
+        if (this.#qlikExample === null && symbol instanceof QvdDual) {
+          this.#qlikExample = symbol.text;
+        }
+      }
+    } else {
+      const date = readTextDate(value);
+      if (date !== null) {
+        if (date.form === TEXT_DATE_FORMS.YEAR_FIRST) {
+          form = YEAR_FIRST;
+        } else if (date.form === TEXT_DATE_FORMS.DOTS) {
+          form = DAY_FIRST_DOTS;
+        } else {
+          form = (Number.isNaN(date.dayFirst) ? 0 : SLASHES_DAY_FIRST) | (Number.isNaN(date.monthFirst) ? 0 : SLASHES_MONTH_FIRST);
+        }
+        form |= date.time ? TIME_OF_DAY : 0;
+        time = Number.isNaN(date.dayFirst) ? date.monthFirst : date.dayFirst;
+      }
+    }
+    if (form !== 0) {
+      // Each distinct value's date counts in what a profile may need, whatever its field
+      this.#dateForms ??= new Uint8Array(this.#symbolCount);
+      this.#times ??= new Float64Array(this.#symbolCount);
+      this.#dateForms[code] = form;
+      this.#times[code] = time;
+    }
+  }
+
+  /**
+   * A distinct value's date, in the field's order, from what pass 1 found
+   * @param {number} code - The value's code
+   * @param {*} value - The value
+   * @returns {number} Its time, NaN for no date
+   */
+  #dateTime(code, value) {
+    const form = this.#dateForms?.[code] ?? 0;
+    if (form & ONE_ORDER) {
+      return this.#times[code];
+    }
+    if (this.#dateOrder === "dm") {
+      return form & SLASHES_DAY_FIRST ? this.#times[code] : NaN;
+    }
+    if (this.#dateOrder === "md" && form & SLASHES_MONTH_FIRST) {
+      // Kept day first, where that is a date too
+      return form & SLASHES_DAY_FIRST ? textDateTime(readTextDate(value), "md") : this.#times[code];
+    }
+    return NaN;
+  }
+
+  /**
+   * The field's kinds of analysis, from its rows: see Kinds. Also finds the order its
+   * dates with slashes are written in, and the rows of each form of date
+   * @returns {Kinds} The kinds
+   */
+  #kindsOfRows() {
+    let qlik = 0;
+    let yearFirst = 0;
+    let dots = 0;
+    let dayFirst = 0;
+    let monthFirst = 0;
+    const forms = this.#dateForms;
+    if (forms) {
+      const counts = this.#counts;
+      for (let code = 0; code < this.#symbolCount; code++) {
+        const form = forms[code];
+        if (form === 0) {
+          continue;
+        }
+        const rows = counts[code];
+        if (form & QLIK_DATE) {
+          qlik += rows;
+        } else if (form & YEAR_FIRST) {
+          yearFirst += rows;
+        } else if (form & DAY_FIRST_DOTS) {
+          dots += rows;
+        } else {
+          dayFirst += form & SLASHES_DAY_FIRST ? rows : 0;
+          monthFirst += form & SLASHES_MONTH_FIRST ? rows : 0;
+        }
+      }
+    }
+    this.#dateOrder = dayMonthOrder(dayFirst, monthFirst);
+    const slashes = this.#dateOrder === "dm" ? dayFirst : this.#dateOrder === "md" ? monthFirst : 0;
+    this.#formRows = { qlik, yearFirst, dots, slashes };
+
+    const withValue = this.#totalRows - this.#statNullRows;
+    const share = (rows) => withValue > 0 && rows / withValue >= KIND_SHARE;
+    const date = share(qlik + yearFirst + dots + slashes);
+    // Dates with slashes in no order the field's values tell: they would have made it a
+    // date field, had the order been told
+    this.#undecidedOrder = this.#dateOrder === null && dayFirst > 0 && share(qlik + yearFirst + dots + dayFirst);
+    const numeric = !date && share(this.#numericRows);
+    return { numeric, date, string: !date && !numeric && withValue > 0 };
   }
 
   #startHashing(except) {
@@ -734,7 +843,8 @@ export class FieldSummarizer {
   }
 
   *#endPass1() {
-    const kinds = this.#kinds ?? this.#decideKinds?.(this.#sample) ?? { numeric: false, date: false, string: false };
+    const decided = this.#kindsOfRows();
+    const kinds = this.#kinds ?? decided;
     this.#kinds = kinds;
 
     if (this.#hashing) {
@@ -766,10 +876,11 @@ export class FieldSummarizer {
       this.#numberSeen = new Uint8Array(this.#distinct.values.length);
     }
 
-    // Statistics only for a field whose values are numbers, nine in ten of them
+    // Statistics only for a field whose values are numbers, nine in ten of them, as a
+    // field's kind says unless the kinds were given
     const nonNumericRows = this.#totalRows - this.#statNullRows - this.#numericRows;
     const nonNull = this.#numericRows + nonNumericRows;
-    this.#statistics = kinds.numeric && nonNull > 0 && this.#numericRows / nonNull >= 0.9;
+    this.#statistics = kinds.numeric && nonNull > 0 && this.#numericRows / nonNull >= KIND_SHARE;
     if (this.#statistics) {
       this.#mean = this.#sum / this.#numericRows;
       yield* this.#readSorted(nonNull);
@@ -777,8 +888,10 @@ export class FieldSummarizer {
 
     if (kinds.date) {
       this.#dates = true;
-      this.#times = new Float64Array(this.#symbolCount);
+      this.#times ??= new Float64Array(this.#symbolCount);
       this.#dateDistribution = new DateDistribution();
+    } else {
+      this.#times = null;
     }
     if (kinds.string) {
       this.#strings = new StringStats();
@@ -883,17 +996,53 @@ export class FieldSummarizer {
       this.#formats[code] = this.#strings.add(String(value), count);
     }
     if (this.#dates) {
-      const date = parseDate(value);
-      if (date !== null) {
-        const time = date.getTime();
-        this.#times[code] = time;
+      const time = this.#dateTime(code, value);
+      this.#times[code] = time;
+      if (Number.isNaN(time)) {
+        this.#invalidDates += count;
+      } else {
         this.#validDates += count;
         this.#dateDistribution.add(time, count);
-      } else {
-        this.#times[code] = NaN;
-        this.#invalidDates += count;
+        if (this.#dateForms[code] & TIME_OF_DAY) {
+          this.#timestamps = true;
+        }
       }
     }
+  }
+
+  /**
+   * How the field's dates are written: as Qlik dates, or in a form of text, the one
+   * most of its dates' rows are in
+   * @returns {{dominantFormat: string, formatDescription: string, formatCounts: object, confidence: number}}
+   *   The form, as a name and for a person; the rows of dates of each; and the share
+   *   of them in the form named, as a percentage
+   */
+  #dateFormat() {
+    const { qlik, yearFirst, dots, slashes } = this.#formRows;
+    const formatCounts = { QLIK: qlik, YEAR_FIRST: yearFirst, DAY_FIRST_DOTS: dots, SLASHES: slashes };
+    const total = qlik + yearFirst + dots + slashes;
+    let dominantFormat = "NONE";
+    let most = 0;
+    for (const [format, rows] of Object.entries(formatCounts)) {
+      if (rows > most) {
+        most = rows;
+        dominantFormat = format;
+      }
+    }
+    const timed = this.#timestamps ? " with time" : "";
+    const descriptions = {
+      NONE: "No dates",
+      QLIK: `Qlik ${this.#timestamps ? "timestamp" : "date"}${this.#qlikExample === null ? "" : `, shown as ${this.#qlikExample}`}`,
+      YEAR_FIRST: `${textDateFormName(TEXT_DATE_FORMS.YEAR_FIRST)}${timed}`,
+      DAY_FIRST_DOTS: `${textDateFormName(TEXT_DATE_FORMS.DOTS)}${timed}`,
+      SLASHES: `${textDateFormName(TEXT_DATE_FORMS.SLASHES, this.#dateOrder)}${timed}`,
+    };
+    return {
+      dominantFormat,
+      formatDescription: descriptions[dominantFormat],
+      formatCounts,
+      confidence: total > 0 ? (most / total) * 100 : 0,
+    };
   }
 
   // A distinct value's first row: its group's, if no other code of the group came first
@@ -1026,7 +1175,8 @@ export class FieldSummarizer {
         times: this.#distinctTimes.values,
         rows: this.#distinctTimes.rows,
         distribution: this.#dateDistribution.result(),
-        firstValues: this.#firstValues,
+        format: this.#dateFormat(),
+        timestamps: this.#timestamps || this.#dateColumn.timestamps,
       };
     }
 
@@ -1047,6 +1197,7 @@ export class FieldSummarizer {
       numbers,
       dates,
       strings: kinds.string ? this.#strings.result(this.#nullRows + this.#emptyRows) : null,
+      undecidedDateOrder: this.#undecidedOrder,
     };
   }
 }
@@ -1062,8 +1213,12 @@ export class FieldSummarizer {
  * @property {Kinds} kinds - The kinds of analysis it got
  * @property {object} quality - Duplicates and evenness, for the quality metrics
  * @property {object|null} numbers - For statistics, of a numeric field
- * @property {object|null} dates - For temporal analysis, of a date field
+ * @property {object|null} dates - For temporal analysis, of a date field: each distinct
+ *   date's time and rows, their distribution, the valid, invalid and null rows, how
+ *   they are written, and whether they are timestamps
  * @property {object|null} strings - String analysis, of a text field
+ * @property {boolean} undecidedDateOrder - Whether its values would have made it a date
+ *   field, but are written with slashes in an order they don't tell
  */
 
 /**
@@ -1168,7 +1323,7 @@ export function summarizeRows(data, fieldName, { chunkRows, ...options } = {}) {
   const step = Math.max(1, chunkRows ?? codes.length);
   return summarize({ ...options, totalRows: data.length, symbolCount: symbols.length }, (summarizer) => {
     for (let offset = 0; offset < codes.length; offset += step) {
-      summarizer.take(codes.subarray(offset, offset + step), symbols, offset);
+      summarizer.take(codes.subarray(offset, offset + step), symbols);
     }
   });
 }
