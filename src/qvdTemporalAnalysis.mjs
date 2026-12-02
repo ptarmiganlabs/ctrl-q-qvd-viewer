@@ -86,6 +86,12 @@ export function calculateTemporalAnalysis(data, fieldName) {
     };
   }
   const { dates } = summarizeRows(data, fieldName, { kinds: { numeric: false, date: true, string: false } });
+  // Analysed as dates whatever its kind, a field is still one only when most of its
+  // values with a date or not, 60% of them, are dates
+  const { validCount, invalidCount, nullCount } = dates;
+  if (validCount + invalidCount === 0 || validCount / (validCount + invalidCount) < 0.6) {
+    return { isDate: false, dateCount: validCount, invalidDateCount: invalidCount, nullCount };
+  }
   return temporalFrom(dates);
 }
 

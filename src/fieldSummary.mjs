@@ -750,6 +750,7 @@ export class FieldSummarizer {
     let dots = 0;
     let dayFirst = 0;
     let monthFirst = 0;
+    let toldOrder = false;
     const forms = this.#dateForms;
     if (forms) {
       const counts = this.#counts;
@@ -768,6 +769,8 @@ export class FieldSummarizer {
         } else {
           dayFirst += form & SLASHES_DAY_FIRST ? rows : 0;
           monthFirst += form & SLASHES_MONTH_FIRST ? rows : 0;
+          // A part above 12 makes a date in one order only
+          toldOrder ||= (form & SLASHES_DAY_FIRST) === 0 || (form & SLASHES_MONTH_FIRST) === 0;
         }
       }
     }
@@ -778,9 +781,10 @@ export class FieldSummarizer {
     const withValue = this.#totalRows - this.#statNullRows;
     const share = (rows) => withValue > 0 && rows / withValue >= KIND_SHARE;
     const date = share(qlik + yearFirst + dots + slashes);
-    // Dates with slashes in no order the field's values tell: they would have made it a
-    // date field, had the order been told
-    this.#undecidedOrder = this.#dateOrder === null && dayFirst > 0 && share(qlik + yearFirst + dots + dayFirst);
+    // Dates with slashes, none with a part above 12, so no order is told: they would have
+    // made it a date field, had it been. Values that tell both orders, as many rows each,
+    // aren't that
+    this.#undecidedOrder = this.#dateOrder === null && dayFirst > 0 && !toldOrder && share(qlik + yearFirst + dots + dayFirst);
     const numeric = !date && share(this.#numericRows);
     return { numeric, date, string: !date && !numeric && withValue > 0 };
   }
@@ -846,6 +850,11 @@ export class FieldSummarizer {
     const decided = this.#kindsOfRows();
     const kinds = this.#kinds ?? decided;
     this.#kinds = kinds;
+    // A field that isn't dates needs no date of its values, least of all while its numbers are sorted
+    if (!kinds.date) {
+      this.#dateForms = null;
+      this.#times = null;
+    }
 
     if (this.#hashing) {
       for (const [code, rep] of this.#mergedInto) {
@@ -890,8 +899,6 @@ export class FieldSummarizer {
       this.#dates = true;
       this.#times ??= new Float64Array(this.#symbolCount);
       this.#dateDistribution = new DateDistribution();
-    } else {
-      this.#times = null;
     }
     if (kinds.string) {
       this.#strings = new StringStats();
@@ -1029,10 +1036,12 @@ export class FieldSummarizer {
         dominantFormat = format;
       }
     }
-    const timed = this.#timestamps ? " with time" : "";
+    // A field tagged $timestamp holds timestamps, even where every one is at midnight
+    const timestamps = this.#timestamps || this.#dateColumn.timestamps;
+    const timed = timestamps ? " with time" : "";
     const descriptions = {
       NONE: "No dates",
-      QLIK: `Qlik ${this.#timestamps ? "timestamp" : "date"}${this.#qlikExample === null ? "" : `, shown as ${this.#qlikExample}`}`,
+      QLIK: `Qlik ${timestamps ? "timestamp" : "date"}${this.#qlikExample === null ? "" : `, shown as ${this.#qlikExample}`}`,
       YEAR_FIRST: `${textDateFormName(TEXT_DATE_FORMS.YEAR_FIRST)}${timed}`,
       DAY_FIRST_DOTS: `${textDateFormName(TEXT_DATE_FORMS.DOTS)}${timed}`,
       SLASHES: `${textDateFormName(TEXT_DATE_FORMS.SLASHES, this.#dateOrder)}${timed}`,

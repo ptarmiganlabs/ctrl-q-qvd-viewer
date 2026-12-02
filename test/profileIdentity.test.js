@@ -196,7 +196,10 @@ function referenceDates(shown, raw, tags) {
     return null;
   });
   const example = values.find((row) => row.qlik && row.text !== null)?.text ?? null;
-  const undecided = order === null && dayFirst > 0 && share(qlik + formRows.yearFirst + formRows.dots + dayFirst);
+  const toldOrder = values.some(
+    (row) => row.textDate?.form === "slashes" && (Number.isNaN(row.textDate.dayFirst) || Number.isNaN(row.textDate.monthFirst))
+  );
+  const undecided = order === null && dayFirst > 0 && !toldOrder && share(qlik + formRows.yearFirst + formRows.dots + dayFirst);
   return { kinds, rows, order, formRows, example, undecided };
 }
 

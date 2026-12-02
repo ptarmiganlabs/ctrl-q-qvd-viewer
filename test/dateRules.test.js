@@ -188,6 +188,12 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
       assert.strictEqual(kindOf(field), "string");
       assert.strictEqual(field.typeNote, null);
     });
+
+    test("Values that tell both orders, as many rows each, are text with no note: a part above 12 is there", () => {
+      const field = profileValues(["13/01/2023", "01/13/2023", ...Array.from({ length: 18 }, () => "02/03/2023")]);
+      assert.strictEqual(kindOf(field), "string");
+      assert.strictEqual(field.typeNote, null);
+    });
   });
 
   suite("Dates are wall clocks, whatever the time zone", () => {
@@ -203,6 +209,14 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
       // 1 January 2023 was a Sunday
       const single = profileValues(["2023-01-01", "2023-01-01"]).temporalAnalysis.distribution;
       assert.deepStrictEqual(single.byDayOfWeek, [{ period: "Sunday", count: 2 }]);
+    });
+
+    test("Rows held in memory are analysed as dates only when 60% of their values are, as before", () => {
+      const rows = (values) => values.map((date) => ({ date }));
+      const few = temporal.calculateTemporalAnalysis(rows(["2023-01-01", ...Array.from({ length: 9 }, () => "abc")]), "date");
+      assert.deepStrictEqual(few, { isDate: false, dateCount: 1, invalidDateCount: 9, nullCount: 0 });
+      const most = temporal.calculateTemporalAnalysis(rows(["2023-01-01", "2023-01-02", "2023-01-03", "abc", "abc"]), "date");
+      assert.strictEqual(most.isDate, true);
     });
 
     test("A range is shown as written: a date, or a date and its time", () => {
@@ -234,11 +248,14 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
           serial,
           // Text in a form profiling reads
           `${day.slice(8, 10)}.${day.slice(5, 7)}.${day.slice(0, 4)}`,
+          // A number of a field tagged as timestamps, each at midnight
+          serial,
         ]);
       }
-      const columns = ["Dual date", "Dual timestamp", "Amount", "Tagged", "Plain", "Text date"];
+      const columns = ["Dual date", "Dual timestamp", "Amount", "Tagged", "Plain", "Text date", "Tagged timestamp"];
       const df = new QvdDataFrame(rows, columns);
       df.setFieldMetadata("Tagged", { tags: { String: ["$numeric", "$integer", "$date"] } });
+      df.setFieldMetadata("Tagged timestamp", { tags: { String: ["$numeric", "$integer", "$timestamp"] } });
       await df.toQvd(file, { allowedDir: dir });
     });
 
@@ -272,7 +289,7 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
     });
 
     test("Each field gets the kind its values and tags say", async () => {
-      const columns = ["Dual date", "Dual timestamp", "Amount", "Tagged", "Plain", "Text date"];
+      const columns = ["Dual date", "Dual timestamp", "Amount", "Tagged", "Plain", "Text date", "Tagged timestamp"];
       const { fields } = await profiler.profileFile(file, columns);
       assert.deepStrictEqual(
         fields.map((field) => [field.fieldName, kindOf(field)]),
@@ -283,6 +300,7 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
           ["Tagged", "date"],
           ["Plain", "numeric"],
           ["Text date", "date"],
+          ["Tagged timestamp", "date"],
         ]
       );
       const range = (name) => fields.find((field) => field.fieldName === name).temporalAnalysis.range;
@@ -300,6 +318,10 @@ suite("Dates and field kinds in profiling (#158, #171)", function () {
       assert.strictEqual(range("Tagged").latest.getTime(), wallClock(2023, 2, 9));
 
       assert.strictEqual(range("Text date").format.formatDescription, "D.M.YYYY");
+
+      // Tagged $timestamp, it holds timestamps, though each is at midnight
+      assert.strictEqual(range("Tagged timestamp").format.formatDescription, "Qlik timestamp");
+      assert.strictEqual(range("Tagged timestamp").timestamps, true);
     });
 
     test("Stockholm's date field, which has no date tag, is a date; its site field is a number", async () => {
