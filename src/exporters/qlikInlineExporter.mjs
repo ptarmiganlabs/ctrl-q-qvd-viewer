@@ -42,16 +42,33 @@ function occurrences(text, char) {
 }
 
 /**
- * A field of the INLINE table as Qlik reads it back
- * A "]" would end the table, so it is doubled. Text starting with a double quote, or
- * holding the delimiter, is put in double quotes, with a double quote in it doubled.
+ * A text on one line, for a script: a line break is a space, and a carriage return is
+ * dropped. A line break would end a row of an INLINE table, or a comment (#250)
+ * @param {string} text - The text
+ * @returns {string} The text, on one line
+ */
+export function oneLine(text) {
+  return text.replace(/\n/g, " ").replace(/\r/g, "");
+}
+
+/**
+ * A field of the INLINE table as Qlik reads it back, a field name or a value
+ * It is put on one line, as oneLine() does, and a "]", which would end the table, is
+ * doubled. A field whose first non-blank character is a quote, double or single, is put
+ * in double quotes, as is one holding the delimiter, with a double quote in it doubled.
+ * Qlik takes a field's quotes away when they are its first and last non-blank
+ * characters, and a field that only starts with one runs on past the delimiter to the
+ * next quote of its kind: a reload on Qlik Sense showed 's-Hertogenbosch take the field
+ * after it, it's, into itself (#250).
  * @param {string} text - The field's text
  * @param {string} char - The delimiter
  * @returns {string} The field
  */
 export function inlineField(text, char) {
-  const field = text.replace(/\]/g, "]]");
-  return field.startsWith('"') || field.includes(char) ? `"${field.replace(/"/g, '""')}"` : field;
+  const field = oneLine(text).replace(/\]/g, "]]");
+  const first = field.trimStart()[0];
+  const quoted = first === '"' || first === "'" || field.includes(char);
+  return quoted ? `"${field.replace(/"/g, '""')}"` : field;
 }
 
 /**
@@ -172,7 +189,7 @@ export async function exportToQlikInline(
     lines.push("DataTable:");
     lines.push("LOAD * INLINE [");
 
-    // Add column headers (with chosen delimiter)
+    // Add column headers (with chosen delimiter), each on one line as a value is (#250)
     lines.push(columns.map((col) => inlineField(col, delimiterConfig.char)).join(delimiterConfig.char));
 
     // A row's line, with the chosen delimiter
@@ -186,9 +203,8 @@ export async function exportToQlikInline(
             return "";
           } else if (typeof value === "string") {
             // A value holding the delimiter is quoted, as a field name is, rather than
-            // having it made a space (#160). A line break would end the row, so it is a
-            // space, and a carriage return is dropped
-            return inlineField(value.replace(/\n/g, " ").replace(/\r/g, ""), delimiterConfig.char);
+            // having it made a space (#160), and is put on one line
+            return inlineField(value, delimiterConfig.char);
           } else if (value instanceof Date) {
             return value.toISOString();
           } else {

@@ -398,11 +398,13 @@ Choose how many values to export per field:
 The exported script includes:
 
 - Header comments with generation date and source QVD
-- Field statistics in comments
+- Field statistics in comments, with the number of rows that are null or empty
 - INLINE LOAD statements with the chosen delimiter
 - Proper delimiter specification in the statement
 - One table, `Distribution`, holding every field's values, with a `Field` column naming the field each row is of. The first field's LOAD makes the table, and each further field's is concatenated to it. Earlier versions loaded each field into a table of its own, `[field_Distribution]`, all with the same three fields, so Qlik added them all to the first, and which field a row was of was lost
-- A value holding the delimiter is quoted, and a `]` is doubled, so that the value stays whole and doesn't end the INLINE table. A line break in a value is written as a space
+- A value holding the delimiter is quoted, and a `]` is doubled, so that the value stays whole and doesn't end the INLINE table. A value that starts with a single quote, such as `'abc'` or `'s-Hertogenbosch`, is put in double quotes, as Qlik would otherwise take the quotes away, or run the value on into the next one
+- A line break in a value, a field name or the QVD's name is written as a space, so that a comment stays a comment and a row stays one row
+- The rows that are null or empty, which the profile shows as "(NULL/Empty)", are a row of their own at the end of each field's values, kept whatever the row limit. Its `NullOrEmpty` is 1, where every value's is 0, and its `Value` is null. So it is no value of the field in a list box, a filter or a distinct count, yet its `Count` is there, and selecting `NullOrEmpty` = 1 finds it. Earlier versions loaded it as the value `(NULL/Empty)`, which a field holding that text couldn't be told apart from
 
 **Example with Pipe delimiter, top 100 values:**
 
@@ -419,13 +421,13 @@ The exported script includes:
 // NOTE: Exporting top 100 values out of 131 total
 
 Distribution:
-LOAD *, 'color_id' AS Field INLINE [
-Value|Count|Percentage
-0|115176|19.85
-15|66549|11.47
-71|55317|9.53
-4|50217|8.65
-72|43913|7.57
+LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty, 'color_id' AS Field INLINE [
+Value|Count|Percentage|NullOrEmpty
+0|115176|19.85|0
+15|66549|11.47|0
+71|55317|9.53|0
+4|50217|8.65|0
+72|43913|7.57|0
 ...
 ] (Delimiter is '|');
 ```

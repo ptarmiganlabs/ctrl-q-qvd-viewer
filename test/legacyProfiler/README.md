@@ -25,3 +25,6 @@ applies to these modules' results before they are compared:
   their UTC fields. String analysis counts date strings the same way. `oneKindWithDates()`
   makes the frozen results so: a date field's range, distribution, gaps and trends are the
   frozen modules' own, of the dates its rows hold now.
+- #250: the distribution's "(NULL/Empty)" entry, the count of rows with no value, is
+  marked `nullOrEmpty: true`, so that the profiling script can tell it from a value that
+  reads the same. `markedNoValueRow()` adds the mark.

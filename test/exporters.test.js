@@ -1703,6 +1703,48 @@ suite("Exporter Test Suite", () => {
     );
   });
 
+  test("Qlik inline export - a line break in a name is a space, so the header stays one row (#250)", async () => {
+    const rows = [{ "Order\nDate": "2024-01-02", "Ship\r\nDate": "2024-01-05", note: "two\nlines" }];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "comma"),
+      rows,
+      "line-breaks.qvs"
+    );
+
+    assert.ok(
+      text.endsWith(
+        ["LOAD * INLINE [", "Order Date,Ship Date,note", "2024-01-02,2024-01-05,two lines", "] (Delimiter is ',');"].join("\n")
+      ),
+      text
+    );
+  });
+
+  test("Qlik inline export - a value or name starting with a single quote is quoted, so Qlik keeps it whole (#250)", async () => {
+    const rows = [
+      { "'id'": "'abc'", plain: " 'abc' " },
+      { "'id'": "'s-Hertogenbosch", plain: "it's" },
+    ];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "pipe"),
+      rows,
+      "single-quotes.qvs"
+    );
+
+    assert.ok(
+      text.endsWith(
+        [
+          "LOAD * INLINE [",
+          `"'id'"|plain`,
+          `"'abc'"|" 'abc' "`,
+          // A leading quote that isn't also the last character would still run on into it's
+          `"'s-Hertogenbosch"|it's`,
+          "] (Delimiter is '|');",
+        ].join("\n")
+      ),
+      text
+    );
+  });
+
   test("SQLite export - rows can be read back", async () => {
     const rows = makeRows(1000);
     const filePath = path.join(outputDir, "rows.db");

@@ -25,7 +25,7 @@ import {
 import { chunkRowsFor, openColumnScanner, shownValue } from "./columnScan.mjs";
 import { budgetFor, fileVersion, headerOf } from "./qvdReader.mjs";
 import { describeViewRefusal, memoryLeftOutsideHeap, tryBookHeap } from "./memoryGuard.mjs";
-import { inlineField } from "./exporters/qlikInlineExporter.mjs";
+import { inlineField, oneLine } from "./exporters/qlikInlineExporter.mjs";
 
 /**
  * New values a profiling chunk decodes at most. qvdjs decodes a chunk's values in
@@ -59,13 +59,15 @@ function fieldResultOf(fieldName, summary, maxUniqueValues) {
     percentage: ((count / totalRows) * 100).toFixed(2),
   }));
 
-  // Add null count if present, empty strings included
+  // Add null count if present, empty strings included. It is no value, so it is marked
+  // as such, apart from a value that reads "(NULL/Empty)" (#250)
   const nullOrEmptyCount = summary.nullCount + summary.emptyStringCount;
   if (nullOrEmptyCount > 0) {
     sortedValues.push({
       value: "(NULL/Empty)",
       count: nullOrEmptyCount,
       percentage: ((nullOrEmptyCount / totalRows) * 100).toFixed(2),
+      nullOrEmpty: true,
     });
   }
 
@@ -295,15 +297,15 @@ export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000
 }
 
 /**
- * A value as a field of the INLINE table (#160): a "]" doubled, so that it doesn't end
- * the table, and quoted when it holds the delimiter, as the Qlik inline export writes
- * one. A line break would end the row, so it is a space, and a carriage return is dropped
+ * A value as a field of the INLINE table, as the Qlik inline export writes one (#160,
+ * #250): on one line, a "]" doubled so that it doesn't end the table, and quoted where
+ * Qlik would otherwise take quotes away or split it at the delimiter
  * @param {*} value - The value
  * @param {string} delimiter - The delimiter
  * @returns {string} The field
  */
 function escapeQvsValue(value, delimiter = "\t") {
-  return inlineField(String(value).replace(/\n/g, " ").replace(/\r/g, ""), delimiter);
+  return inlineField(String(value), delimiter);
 }
 
 /**
@@ -342,14 +344,17 @@ function getDelimiterConfig(delimiterChoice) {
  */
 export function generateQvsScript(profilingResults, qvdFileName, options = {}) {
   // Every field's values go into one table, with the field's name in a column of its own
-  // (#160). A table of each field's own, all with the same three fields, would be added
-  // to the first by Qlik, and which field a row came from would be lost
+  // (#160). A table of each field's own, all with the same fields, would be added to the
+  // first by Qlik, and which field a row came from would be lost.
+  // A name is written on one line, in a comment as in a string, as a line break would end
+  // the comment (#250)
   const { delimiter = 'tab', maxRows = 0 } = options;
   const delimiterConfig = getDelimiterConfig(delimiter);
+  const d = delimiterConfig.char;
   
   let script = `// QVD Profiling Data Export
 // Generated: ${new Date().toISOString()}
-// Source QVD: ${qvdFileName}
+// Source QVD: ${oneLine(qvdFileName)}
 // Delimiter: ${delimiterConfig.description}
 ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}// 
 // This script loads value distribution data for analyzed fields
@@ -358,31 +363,45 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
   let first = true;
   for (const fieldResult of profilingResults) {
     const { fieldName, totalRows, uniqueValues, distributions, truncated } = fieldResult;
+    // The rows with no value aren't a value: they are a row of their own, marked by
+    // NullOrEmpty, with no Value, so that they count as no value of the field (#250).
+    // They are kept whatever the row limit
+    const values = distributions.filter((dist) => !dist.nullOrEmpty);
+    const noValue = distributions.find((dist) => dist.nullOrEmpty);
 
-    script += `// Field: ${fieldName}
+    script += `// Field: ${oneLine(fieldName)}
 // Total Rows: ${totalRows.toLocaleString()}
 // Unique Values: ${uniqueValues.toLocaleString()}`;
 
+    if (noValue) {
+      script += `\n// Null or empty rows: ${noValue.count.toLocaleString()}`;
+    }
+
     if (truncated) {
-      script += `\n// WARNING: Distribution truncated to top ${distributions.length} values`;
+      script += `\n// WARNING: Distribution truncated to top ${values.length} values`;
     }
     
     // Limit distributions if maxRows is specified
-    const exportDistributions = maxRows > 0 ? distributions.slice(0, maxRows) : distributions;
+    const exportValues = maxRows > 0 ? values.slice(0, maxRows) : values;
     
-    if (maxRows > 0 && maxRows < distributions.length) {
-      script += `\n// NOTE: Exporting top ${maxRows} values out of ${distributions.length} total`;
+    if (maxRows > 0 && maxRows < values.length) {
+      script += `\n// NOTE: Exporting top ${maxRows} values out of ${values.length} total`;
     }
 
     script += `\n\n`;
     script += first ? `Distribution:\n` : `Concatenate (Distribution)\n`;
-    script += `LOAD *, ${qlikString(fieldName)} AS Field INLINE [\n`;
+    script +=
+      `LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty, ` +
+      `${qlikString(oneLine(fieldName))} AS Field INLINE [\n`;
     first = false;
-    script += `Value${delimiterConfig.char}Count${delimiterConfig.char}Percentage\n`;
+    script += `Value${d}Count${d}Percentage${d}NullOrEmpty\n`;
 
-    for (const dist of exportDistributions) {
-      const escapedValue = escapeQvsValue(dist.value, delimiterConfig.char);
-      script += `${escapedValue}${delimiterConfig.char}${dist.count}${delimiterConfig.char}${dist.percentage}\n`;
+    for (const dist of exportValues) {
+      const escapedValue = escapeQvsValue(dist.value, d);
+      script += `${escapedValue}${d}${dist.count}${d}${dist.percentage}${d}0\n`;
+    }
+    if (noValue) {
+      script += `${d}${noValue.count}${d}${noValue.percentage}${d}1\n`;
     }
 
     script += `] (Delimiter is '${delimiterConfig.escapeChar}');\n\n`;

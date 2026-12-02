@@ -134,15 +134,33 @@ suite("Profiler Test Suite", () => {
     });
   });
 
-  suite("The profiling QVS script (#160)", () => {
+  suite("The profiling QVS script (#160, #250)", () => {
+    /**
+     * A field's profiling results, as the QVS script takes them
+     * @param {string} fieldName - The field
+     * @param {Array<object>} distributions - Its distribution
+     * @param {object} [more] - Other results
+     * @returns {object} The results
+     */
+    const field = (fieldName, distributions, more = {}) => ({
+      fieldName,
+      totalRows: 3,
+      uniqueValues: distributions.filter((dist) => !dist.nullOrEmpty).length,
+      distributions,
+      truncated: false,
+      ...more,
+    });
+
+    /**
+     * The script's lines that aren't comments or blank
+     * @param {string} script - The script
+     * @returns {Array<string>} The lines
+     */
+    const statements = (script) => script.split("\n").filter((line) => line && !line.startsWith("//"));
+
+    const LOAD = "LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty,";
+
     test("Every field's values load into one table, named by a column of their own, quoted as Qlik reads them", () => {
-      const field = (fieldName, distributions) => ({
-        fieldName,
-        totalRows: 3,
-        uniqueValues: distributions.length,
-        distributions,
-        truncated: false,
-      });
       const script = qvdProfiler.generateQvsScript(
         [
           field("Size [cm]", [{ value: "x]y", count: 2, percentage: "66.67" }, { value: "a,b", count: 1, percentage: "33.33" }]),
@@ -151,21 +169,104 @@ suite("Profiler Test Suite", () => {
         "test.qvd",
         { delimiter: "comma" }
       );
-      const lines = script.split("\n").filter((line) => line && !line.startsWith("//"));
 
-      assert.deepStrictEqual(lines, [
+      assert.deepStrictEqual(statements(script), [
         "Distribution:",
-        "LOAD *, 'Size [cm]' AS Field INLINE [",
-        "Value,Count,Percentage",
-        "x]]y,2,66.67",
-        '"a,b",1,33.33',
+        `${LOAD} 'Size [cm]' AS Field INLINE [`,
+        "Value,Count,Percentage,NullOrEmpty",
+        "x]]y,2,66.67,0",
+        '"a,b",1,33.33,0',
         "] (Delimiter is ',');",
         "Concatenate (Distribution)",
-        "LOAD *, 'it''s' AS Field INLINE [",
-        "Value,Count,Percentage",
-        "plain,3,100.00",
+        `${LOAD} 'it''s' AS Field INLINE [`,
+        "Value,Count,Percentage,NullOrEmpty",
+        "plain,3,100.00,0",
         "] (Delimiter is ',');",
       ]);
+    });
+
+    test("A line break in a field or file name is a space, so a comment stays one line and the script stays whole", () => {
+      const script = qvdProfiler.generateQvsScript(
+        [field("Order\r\nDate", [{ value: "2024", count: 3, percentage: "100.00" }])],
+        "sales\nQ1.qvd",
+        { delimiter: "pipe" }
+      );
+      const lines = script.split("\n");
+
+      assert.ok(lines.includes("// Source QVD: sales Q1.qvd"), script);
+      assert.ok(lines.includes("// Field: Order Date"), script);
+      // Every line is a comment, a blank line, or one of the statements
+      assert.deepStrictEqual(statements(script), [
+        "Distribution:",
+        `${LOAD} 'Order Date' AS Field INLINE [`,
+        "Value|Count|Percentage|NullOrEmpty",
+        "2024|3|100.00|0",
+        "] (Delimiter is '|');",
+      ]);
+    });
+
+    test("A value starting with a quote, after blanks or not, is quoted, so Qlik keeps it whole", () => {
+      const values = ["'abc'", " 'abc' ", "'s-Hertogenbosch", "it's", "''", ' "x" ', "a'"];
+      const script = qvdProfiler.generateQvsScript(
+        [field("v", values.map((value) => ({ value, count: 1, percentage: "14.29" })))],
+        "test.qvd",
+        { delimiter: "semicolon" }
+      );
+
+      assert.deepStrictEqual(statements(script).slice(3, -1), [
+        `"'abc'";1;14.29;0`,
+        `" 'abc' ";1;14.29;0`,
+        // A quote Qlik wouldn't take away still opens a quote, which runs on past the delimiter
+        `"'s-Hertogenbosch";1;14.29;0`,
+        "it's;1;14.29;0",
+        `"''";1;14.29;0`,
+        `" ""x"" ";1;14.29;0`,
+        "a';1;14.29;0",
+      ]);
+    });
+
+    test("The rows with no value are a row of their own, marked, with no value, kept whatever the row limit", () => {
+      const distributions = [
+        { value: "a", count: 4, percentage: "40.00" },
+        // A value that reads as the no-value row does is still a value
+        { value: "(NULL/Empty)", count: 3, percentage: "30.00" },
+        { value: "b", count: 1, percentage: "10.00" },
+        { value: "(NULL/Empty)", count: 2, percentage: "20.00", nullOrEmpty: true },
+      ];
+      const script = qvdProfiler.generateQvsScript(
+        [field("v", distributions, { totalRows: 10, uniqueValues: 5, truncated: true })],
+        "test.qvd",
+        { delimiter: "comma", maxRows: 2 }
+      );
+      const lines = script.split("\n");
+
+      assert.deepStrictEqual(statements(script), [
+        "Distribution:",
+        `${LOAD} 'v' AS Field INLINE [`,
+        "Value,Count,Percentage,NullOrEmpty",
+        "a,4,40.00,0",
+        "(NULL/Empty),3,30.00,0",
+        ",2,20.00,1",
+        "] (Delimiter is ',');",
+      ]);
+      assert.ok(lines.includes("// Null or empty rows: 2"), script);
+      // The counts of values leave the no-value row out
+      assert.ok(lines.includes("// WARNING: Distribution truncated to top 3 values"), script);
+      assert.ok(lines.includes("// NOTE: Exporting top 2 values out of 3 total"), script);
+    });
+
+    test("Profiling marks its no-value row, so the script tells it from a value that reads the same", () => {
+      const data = makeFieldRows([["(NULL/Empty)", 2], ["x", 3], [null, 1], ["", 1]]);
+      const { fields } = qvdProfiler.profileFields(data, ["field"]);
+
+      assert.deepStrictEqual(fields[0].distributions, [
+        { value: "x", count: 3, percentage: "42.86" },
+        { value: "(NULL/Empty)", count: 2, percentage: "28.57" },
+        { value: "(NULL/Empty)", count: 2, percentage: "28.57", nullOrEmpty: true },
+      ]);
+      // As the webview sends the results back to be exported
+      const script = qvdProfiler.generateQvsScript(structuredClone(fields), "test.qvd", { delimiter: "comma" });
+      assert.deepStrictEqual(statements(script).slice(3, -1), ["x,3,42.86,0", "(NULL/Empty),2,28.57,0", ",2,28.57,1"]);
     });
   });
 });
