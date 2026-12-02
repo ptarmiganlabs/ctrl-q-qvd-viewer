@@ -1,23 +1,25 @@
 /**
  * Date Range Analysis
- * Calculates date ranges, spans, and format detection
+ * Calculates date ranges and spans
  */
-
-import { detectDateFormat } from './dateDetection.mjs';
 
 /**
  * Calculate date range analysis
- * @param {Float64Array} times - Each distinct date's time, as milliseconds since 1970, in ascending order
- * @param {Array<*>} rawValues - The first raw date values, in row order: the format is told from up to 100
+ * @param {Float64Array} times - Each distinct date's wall clock, as milliseconds since
+ *   1970 in UTC, in ascending order
+ * @param {object} format - How the dates are written, as the field's summary found it
+ * @param {boolean} timestamps - Whether they are timestamps rather than dates
  * @returns {Object} Date range analysis results
  */
-export function calculateDateRange(times, rawValues) {
+export function calculateDateRange(times, format, timestamps) {
   if (times.length === 0) {
     return {
       earliest: null,
       latest: null,
       spanDays: 0,
       spanDescription: 'No valid dates',
+      format,
+      timestamps,
     };
   }
 
@@ -51,14 +53,12 @@ export function calculateDateRange(times, rawValues) {
     spanDescription = `${years} year${years > 1 ? 's' : ''}${remainingMonths > 0 ? `, ${remainingMonths} month${remainingMonths > 1 ? 's' : ''}` : ''}`;
   }
 
-  // Detect format
-  const formatInfo = detectDateFormat(rawValues);
-
   return {
     earliest,
     latest,
     spanDays,
     spanDescription,
-    format: formatInfo,
+    format,
+    timestamps,
   };
 }

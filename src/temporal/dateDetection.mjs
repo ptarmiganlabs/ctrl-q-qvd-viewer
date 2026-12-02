@@ -1,228 +1,241 @@
 /**
- * Date Detection and Parsing
- * Handles detection of date fields and parsing of various date formats
+ * Dates written as text, read strictly (#158)
+ *
+ * Three forms are read, each with a time of day after it or not:
+ * - year first: 2023-03-15, 2023-3-5, 2023-03-15T10:30:00, 2016-1-13 06:15:00
+ * - day first, with dots: 15.03.2023, 15.3.2023 10:30
+ * - with slashes: 15/03/2023 or 03/15/2023, 3/15/2023 10:30:00 PM
+ *
+ * A year has four digits, from 0001 to 9999, the years a Qlik date can be. A date
+ * that doesn't exist, such as 31.02.2023, isn't a date, rather than one rolled over
+ * into March. A number is never a date here: only a QVD can say a number is one
+ * (qvdDates.mjs).
+ *
+ * Slashes don't say which part is the day. A column decides, from a part above 12:
+ * see dayMonthOrder(). Where no part is above 12, the order can't be told, and the
+ * values aren't read as dates.
+ *
+ * A date and time is a wall clock, as a Qlik date is: its time is the milliseconds
+ * since 1970 of that wall clock in UTC, so a Date of it holds it in its UTC fields.
+ * A time zone after the time, Z or +02:00, is allowed, and the date and time are
+ * taken as written.
  */
 
-import { sampleOf } from "../profileSample.mjs";
+// Milliseconds in a day, and in the 400 years after which the calendar repeats
+const DAY_MS = 86400000;
+const FOUR_CENTURIES_MS = 146097 * DAY_MS;
+
+// A time of day: h:mm, h:mm:ss or h:mm:ss.fff, on a 24-hour clock or with AM or PM
+const TIME = String.raw`(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?(?:\s?([AaPp][Mm]))?`;
+const ZONE = String.raw`(?:Z|[+-]\d{2}(?::?\d{2})?)`;
+
+const YEAR_FIRST = new RegExp(String.raw`^(\d{4})-(\d{1,2})-(\d{1,2})(?:(?:T|\s+)${TIME}\s?${ZONE}?)?$`);
+const DOTS = new RegExp(String.raw`^(\d{1,2})\.(\d{1,2})\.(\d{4})(?:\s+${TIME})?$`);
+const SLASHES = new RegExp(String.raw`^(\d{1,2})/(\d{1,2})/(\d{4})(?:\s+${TIME})?$`);
+
+// A month written out, as in "March 15, 2023": text that looks like a date, but isn't read as one
+const LONG_FORMAT = /^\w{3,9}\s+\d{1,2},?\s+\d{4}$/;
 
 /**
- * Date format patterns for detection
+ * The forms of a date written as text
+ * @readonly
  */
-const DATE_PATTERNS = {
-  ISO_8601:
-    /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d{3})?(Z|[+-]\d{2}:\d{2})?)?$/,
-  ISO_DATE: /^\d{4}-\d{2}-\d{2}$/,
-  US_DATE: /^\d{1,2}\/\d{1,2}\/\d{4}$/,
-  EU_DATE: /^\d{1,2}\.\d{1,2}\.\d{4}$/,
-  TIMESTAMP_MS: /^\d{13}$/,
-  TIMESTAMP_S: /^\d{10}$/,
-  YYYYMMDD: /^\d{8}$/,
-};
+export const TEXT_DATE_FORMS = Object.freeze({
+  YEAR_FIRST: "ymd",
+  DOTS: "dmy",
+  SLASHES: "slashes",
+});
 
 /**
- * Check if a value can be parsed as a date
- * @param {*} value - Value to check
- * @returns {Date|null} Parsed date or null if invalid
+ * A date written as text, read
+ * @typedef {object} TextDate
+ * @property {"ymd"|"dmy"|"slashes"} form - How it is written
+ * @property {number} dayFirst - Its time with the day before the month, NaN if that is
+ *   no date. For a form that says which comes first, its time
+ * @property {number} monthFirst - Its time with the month before the day, NaN if that
+ *   is no date. For a form that says which comes first, its time
+ * @property {boolean} time - Whether a time of day is written
  */
-export function parseDate(value) {
-  if (value === null || value === undefined || value === "") {
+
+/**
+ * Whether a year is a leap year
+ * @param {number} year - The year
+ * @returns {boolean} True if February has 29 days
+ */
+function isLeapYear(year) {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+/**
+ * The days in a month
+ * @param {number} year - The year
+ * @param {number} month - The month, 1 to 12
+ * @returns {number} Its days
+ */
+function daysIn(year, month) {
+  if (month === 2) {
+    return isLeapYear(year) ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/**
+ * The time of a wall clock's date, at midnight
+ * @param {number} year - The year, 1 to 9999
+ * @param {number} month - The month, 1 to 12
+ * @param {number} day - The day of the month
+ * @returns {number} Milliseconds since 1970, NaN for a date that doesn't exist
+ */
+function dayTime(year, month, day) {
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) {
+    return NaN;
+  }
+  // Date.UTC() takes the years 0 to 99 as 1900 to 1999: 400 years later is the same calendar
+  return Date.UTC(year + 400, month - 1, day) - FOUR_CENTURIES_MS;
+}
+
+/**
+ * The milliseconds into its day a time of day is
+ * @param {Array<string|undefined>} parts - The hour, minute, second, fraction and AM or PM, as matched
+ * @returns {number} Milliseconds, 0 for no time; NaN for a time that doesn't exist
+ */
+function timeOfDay([hourText, minuteText, secondText, fraction, half]) {
+  if (hourText === undefined) {
+    return 0;
+  }
+  let hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = secondText === undefined ? 0 : Number(secondText);
+  if (half === undefined) {
+    if (hour > 23) {
+      return NaN;
+    }
+  } else {
+    if (hour < 1 || hour > 12) {
+      return NaN;
+    }
+    hour = (hour % 12) + (half.toUpperCase() === "PM" ? 12 : 0);
+  }
+  if (minute > 59 || second > 59) {
+    return NaN;
+  }
+  const ms = fraction === undefined ? 0 : Number(fraction.slice(0, 3).padEnd(3, "0"));
+  return ((hour * 60 + minute) * 60 + second) * 1000 + ms;
+}
+
+/**
+ * Read a date written as text, strictly
+ * @param {*} value - The value; only a string can be a date
+ * @returns {TextDate|null} The date, null for a value that isn't one in any order
+ */
+export function readTextDate(value) {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const text = value.trim();
+  // Every form starts with a digit, and is at least 8 characters long: 1.1.2023
+  const first = text.charCodeAt(0);
+  if (text.length < 8 || first < 48 || first > 57) {
     return null;
   }
 
-  const valueStr = String(value).trim();
-
-  // Try ISO 8601 format
-  if (
-    DATE_PATTERNS.ISO_8601.test(valueStr) ||
-    DATE_PATTERNS.ISO_DATE.test(valueStr)
-  ) {
-    const date = new Date(valueStr);
-    if (!isNaN(date.getTime())) {
-      return date;
+  let match = YEAR_FIRST.exec(text);
+  if (match) {
+    const time = dayTime(Number(match[1]), Number(match[2]), Number(match[3])) + timeOfDay(match.slice(4, 9));
+    return Number.isNaN(time) ? null : { form: TEXT_DATE_FORMS.YEAR_FIRST, dayFirst: time, monthFirst: time, time: match[4] !== undefined };
+  }
+  match = DOTS.exec(text);
+  if (match) {
+    const time = dayTime(Number(match[3]), Number(match[2]), Number(match[1])) + timeOfDay(match.slice(4, 9));
+    return Number.isNaN(time) ? null : { form: TEXT_DATE_FORMS.DOTS, dayFirst: time, monthFirst: time, time: match[4] !== undefined };
+  }
+  match = SLASHES.exec(text);
+  if (match) {
+    const year = Number(match[3]);
+    const a = Number(match[1]);
+    const b = Number(match[2]);
+    const clock = timeOfDay(match.slice(4, 9));
+    const dayFirst = dayTime(year, b, a) + clock;
+    const monthFirst = dayTime(year, a, b) + clock;
+    if (Number.isNaN(dayFirst) && Number.isNaN(monthFirst)) {
+      return null;
     }
+    return { form: TEXT_DATE_FORMS.SLASHES, dayFirst, monthFirst, time: match[4] !== undefined };
   }
-
-  // Try timestamp (milliseconds)
-  if (DATE_PATTERNS.TIMESTAMP_MS.test(valueStr)) {
-    const timestamp = parseInt(valueStr, 10);
-    const date = new Date(timestamp);
-    if (!isNaN(date.getTime())) {
-      return date;
-    }
-  }
-
-  // Try timestamp (seconds)
-  if (DATE_PATTERNS.TIMESTAMP_S.test(valueStr)) {
-    const timestamp = parseInt(valueStr, 10);
-    const date = new Date(timestamp * 1000);
-    if (!isNaN(date.getTime())) {
-      return date;
-    }
-  }
-
-  // Try YYYYMMDD format
-  if (DATE_PATTERNS.YYYYMMDD.test(valueStr)) {
-    const year = parseInt(valueStr.substring(0, 4), 10);
-    const month = parseInt(valueStr.substring(4, 6), 10) - 1;
-    const day = parseInt(valueStr.substring(6, 8), 10);
-    const date = new Date(year, month, day);
-    if (!isNaN(date.getTime())) {
-      return date;
-    }
-  }
-
-  // Try US date format (M/D/YYYY or MM/DD/YYYY)
-  if (DATE_PATTERNS.US_DATE.test(valueStr)) {
-    const parts = valueStr.split("/");
-    const month = parseInt(parts[0], 10) - 1;
-    const day = parseInt(parts[1], 10);
-    const year = parseInt(parts[2], 10);
-    const date = new Date(year, month, day);
-    if (!isNaN(date.getTime())) {
-      return date;
-    }
-  }
-
-  // Try EU date format (D.M.YYYY or DD.MM.YYYY)
-  if (DATE_PATTERNS.EU_DATE.test(valueStr)) {
-    const parts = valueStr.split(".");
-    const day = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10) - 1;
-    const year = parseInt(parts[2], 10);
-    const date = new Date(year, month, day);
-    if (!isNaN(date.getTime())) {
-      return date;
-    }
-  }
-
-  // Try native Date parsing as last resort
-  const date = new Date(valueStr);
-  if (
-    !isNaN(date.getTime()) &&
-    date.getFullYear() >= 1900 &&
-    date.getFullYear() <= 2100
-  ) {
-    return date;
-  }
-
   return null;
 }
 
 /**
- * Detect the format of date values in a field
- * @param {Array<*>} values - Array of date values
- * @returns {Object} Format detection results
+ * The order a column's dates with slashes are written in
+ * A value with a first part above 12 can only be day first, and one with a second part
+ * above 12 only month first. The order that makes dates of more rows is the column's;
+ * where both make dates of as many, no part tells, and the order can't be told.
+ * @param {number} dayFirstRows - Rows whose value is a date read day first
+ * @param {number} monthFirstRows - Rows whose value is a date read month first
+ * @returns {"dm"|"md"|null} Day first, month first, or null when it can't be told
  */
-export function detectDateFormat(values) {
-  const formatCounts = {
-    ISO_8601: 0,
-    ISO_DATE: 0,
-    US_DATE: 0,
-    EU_DATE: 0,
-    TIMESTAMP_MS: 0,
-    TIMESTAMP_S: 0,
-    YYYYMMDD: 0,
-    OTHER: 0,
-  };
-
-  let sampleCount = 0;
-  const maxSamples = Math.min(values.length, 100);
-
-  for (let i = 0; i < maxSamples && sampleCount < 100; i++) {
-    const value = values[i];
-    if (value === null || value === undefined || value === "") {
-      continue;
-    }
-
-    const valueStr = String(value).trim();
-    sampleCount++;
-
-    // Check ISO_DATE before ISO_8601 since ISO_DATE is more specific
-    if (DATE_PATTERNS.ISO_DATE.test(valueStr)) {
-      formatCounts.ISO_DATE++;
-    } else if (DATE_PATTERNS.ISO_8601.test(valueStr)) {
-      formatCounts.ISO_8601++;
-    } else if (DATE_PATTERNS.US_DATE.test(valueStr)) {
-      formatCounts.US_DATE++;
-    } else if (DATE_PATTERNS.EU_DATE.test(valueStr)) {
-      formatCounts.EU_DATE++;
-    } else if (DATE_PATTERNS.TIMESTAMP_MS.test(valueStr)) {
-      formatCounts.TIMESTAMP_MS++;
-    } else if (DATE_PATTERNS.TIMESTAMP_S.test(valueStr)) {
-      formatCounts.TIMESTAMP_S++;
-    } else if (DATE_PATTERNS.YYYYMMDD.test(valueStr)) {
-      formatCounts.YYYYMMDD++;
-    } else {
-      formatCounts.OTHER++;
-    }
+export function dayMonthOrder(dayFirstRows, monthFirstRows) {
+  if (dayFirstRows > monthFirstRows) {
+    return "dm";
   }
-
-  // Find dominant format
-  let dominantFormat = "OTHER";
-  let maxCount = 0;
-  for (const [format, count] of Object.entries(formatCounts)) {
-    if (count > maxCount) {
-      maxCount = count;
-      dominantFormat = format;
-    }
-  }
-
-  const formatDescriptions = {
-    ISO_8601: "ISO 8601 with time",
-    ISO_DATE: "ISO 8601 date (YYYY-MM-DD)",
-    US_DATE: "US format (M/D/YYYY)",
-    EU_DATE: "EU format (D.M.YYYY)",
-    TIMESTAMP_MS: "Unix timestamp (milliseconds)",
-    TIMESTAMP_S: "Unix timestamp (seconds)",
-    YYYYMMDD: "Compact format (YYYYMMDD)",
-    OTHER: "Mixed or other format",
-  };
-
-  return {
-    dominantFormat,
-    formatDescription: formatDescriptions[dominantFormat],
-    formatCounts,
-    confidence: sampleCount > 0 ? (maxCount / sampleCount) * 100 : 0,
-  };
+  return monthFirstRows > dayFirstRows ? "md" : null;
 }
 
 /**
- * Detect if sampled values are predominantly dates
- * @param {Array<*>} values - A field's values at the rows sampleOf() looks at
- * @param {number} threshold - Percentage threshold for date values (default: 0.8)
- * @returns {boolean} True if they are predominantly dates
+ * The time of a date written as text, in a column's order
+ * @param {TextDate} date - The date, as readTextDate() reads it
+ * @param {"dm"|"md"|null} order - The column's order for dates with slashes
+ * @returns {number} Its time, NaN for no date in that order, or for slashes in no order
  */
-export function isDateSample(values, threshold = 0.8) {
-  let dateCount = 0;
-  let nonNullCount = 0;
-
-  for (const value of values) {
-    if (value !== null && value !== undefined && value !== "") {
-      nonNullCount++;
-      if (parseDate(value) !== null) {
-        dateCount++;
-      }
-    }
+export function textDateTime(date, order) {
+  if (date.form !== TEXT_DATE_FORMS.SLASHES) {
+    return date.dayFirst;
   }
-
-  if (nonNullCount === 0) {
-    return false;
+  if (order === "dm") {
+    return date.dayFirst;
   }
-
-  return dateCount / nonNullCount >= threshold;
+  return order === "md" ? date.monthFirst : NaN;
 }
 
 /**
- * Detect if a field contains date/timestamp values
- * About a thousand rows, spread over the field, are looked at: see profileSample.mjs
- * @param {Array<Object>} data - Array of data rows
- * @param {string} fieldName - Field name to check
- * @param {number} threshold - Percentage threshold for date values (default: 0.8)
- * @returns {boolean} True if field is predominantly dates
+ * How a form of date is written, for a person
+ * @param {"ymd"|"dmy"|"slashes"} form - The form
+ * @param {"dm"|"md"|null} [order] - For slashes, the column's order
+ * @returns {string} The form, as YYYY-MM-DD, D.M.YYYY, D/M/YYYY or M/D/YYYY
  */
-export function isDateField(data, fieldName, threshold = 0.8) {
-  if (!data || data.length === 0) {
-    return false;
+export function textDateFormName(form, order = null) {
+  if (form === TEXT_DATE_FORMS.YEAR_FIRST) {
+    return "YYYY-MM-DD";
   }
-  return isDateSample(sampleOf(data, fieldName), threshold);
+  if (form === TEXT_DATE_FORMS.DOTS) {
+    return "D.M.YYYY";
+  }
+  if (order === "dm") {
+    return "D/M/YYYY";
+  }
+  return order === "md" ? "M/D/YYYY" : "D/M/YYYY or M/D/YYYY";
+}
+
+/**
+ * The form of date text is written in, for string analysis: a date in one of the forms
+ * read, or a month written out
+ * @param {string} text - The text, trimmed
+ * @returns {string|null} The form's name, as textDateFormName() gives it or "Long
+ *   format", null for text that isn't a date
+ */
+export function textDateForm(text) {
+  const date = readTextDate(text);
+  if (date !== null) {
+    return textDateFormName(date.form);
+  }
+  return LONG_FORMAT.test(text) ? "Long format" : null;
+}
+
+/**
+ * Whether a date's time has a time of day: not midnight
+ * @param {number} time - The time
+ * @returns {boolean} True if it isn't at midnight
+ */
+export function hasTimeOfDay(time) {
+  return ((time % DAY_MS) + DAY_MS) % DAY_MS !== 0;
 }

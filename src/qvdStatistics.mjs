@@ -7,64 +7,24 @@
  * rows in row order, so that they are the numbers a profile of every row gives.
  */
 
-import { isBlank, toCellValue } from "./cellValue.mjs";
 import { summarizeRows } from "./fieldSummary.mjs";
 import { drain, histogramOf } from "./sortedNumbers.mjs";
-import { sampleOf } from "./profileSample.mjs";
 
 // Most modes a field's statistics list
 export { MAX_MODES } from "./fieldSummary.mjs";
 
 /**
- * Check if a value is numeric: a number, or text the reader reads as one, so that a
- * code such as 0901 or blank text isn't a number here either
- * @param {*} value - Value to check
- * @returns {boolean} True if numeric
- */
-function isNumeric(value) {
-  return typeof toCellValue(value) === "number";
-}
-
-/**
- * Detect if sampled values are predominantly numeric
- * @param {Array<*>} values - A field's values at the rows sampleOf() looks at
- * @param {number} threshold - Percentage threshold for numeric values (default: 0.9)
- * @returns {boolean} True if they are predominantly numeric
- */
-export function isNumericSample(values, threshold = 0.9) {
-  let numericCount = 0;
-  let nonNullCount = 0;
-
-  for (const value of values) {
-    // Blank text, like a null, is no value
-    if (value !== null && value !== undefined && !isBlank(value)) {
-      nonNullCount++;
-      if (isNumeric(value)) {
-        numericCount++;
-      }
-    }
-  }
-
-  if (nonNullCount === 0) {
-    return false;
-  }
-
-  return numericCount / nonNullCount >= threshold;
-}
-
-/**
- * Detect if a field is numeric by examining its values
- * About a thousand rows, spread over the field, are looked at: see profileSample.mjs
+ * Whether a field of rows held in memory is numeric, as profiling decides a field's
+ * kind: see Kinds in fieldSummary.mjs
  * @param {Array<Object>} data - Array of data rows
  * @param {string} fieldName - Field name to check
- * @param {number} threshold - Percentage threshold for numeric values (default: 0.9)
- * @returns {boolean} True if field is predominantly numeric
+ * @returns {boolean} True if profiling gives it statistics
  */
-export function isNumericField(data, fieldName, threshold = 0.9) {
+export function isNumericField(data, fieldName) {
   if (!data || data.length === 0) {
     return false;
   }
-  return isNumericSample(sampleOf(data, fieldName), threshold);
+  return summarizeRows(data, fieldName).kinds.numeric;
 }
 
 /**

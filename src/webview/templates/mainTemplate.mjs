@@ -1474,6 +1474,21 @@ export function getHtmlForWebview(header, webview, context) {
             return trustedHtml(HELP_ICONS[metricKey] ?? '');
         }
 
+        /**
+         * A date of the temporal analysis, as its wall clock: a date is held in its UTC
+         * fields, whatever the time zone (#158)
+         * @param {string|number|Date|null} date - The date
+         * @param {boolean} timestamps - Whether to show its time of day too
+         * @returns {string} YYYY-MM-DD, or YYYY-MM-DD hh:mm:ss; N/A for none
+         */
+        function shownDate(date, timestamps) {
+            if (date === null || date === undefined) {
+                return 'N/A';
+            }
+            const iso = new Date(date).toISOString();
+            return timestamps ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
+        }
+
         let currentContextCell = null;
         let dataGrid, schemaTable, metadataTable, lineageTable;
         let profilingCharts = [];
@@ -2364,14 +2379,14 @@ export function getHtmlForWebview(header, webview, context) {
                                         Earliest
                                         \${createHelpIcon('temporalEarliest')}
                                     </span>
-                                    <span class="stat-value">\${temporal.range.earliest ? new Date(temporal.range.earliest).toISOString().split('T')[0] : 'N/A'}</span>
+                                    <span class="stat-value">\${shownDate(temporal.range.earliest, temporal.range.timestamps)}</span>
                                 </div>
                                 <div class="stat-item">
                                     <span class="stat-label">
                                         Latest
                                         \${createHelpIcon('temporalLatest')}
                                     </span>
-                                    <span class="stat-value">\${temporal.range.latest ? new Date(temporal.range.latest).toISOString().split('T')[0] : 'N/A'}</span>
+                                    <span class="stat-value">\${shownDate(temporal.range.latest, temporal.range.timestamps)}</span>
                                 </div>
                                 <div class="stat-item">
                                     <span class="stat-label">
@@ -2544,6 +2559,7 @@ export function getHtmlForWebview(header, webview, context) {
                     stringCard.className = 'statistics-card';
                     stringCard.innerHTML = html\`
                         <h4 style="margin: 0 0 15px 0; color: var(--vscode-foreground); font-size: 1.1em;">📝 String Analysis</h4>
+                        \${fieldResult.typeNote ? html\`<p class="type-note" style="margin: 0 0 15px 0; color: var(--vscode-descriptionForeground);">ℹ️ \${fieldResult.typeNote}</p>\` : ''}
                         
                         <div class="statistics-section">
                             <h5 style="margin: 0 0 10px 0; color: var(--vscode-descriptionForeground); font-size: 0.9em;">Length Statistics</h5>

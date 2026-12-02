@@ -10,10 +10,9 @@
 
 import { realpath } from "fs/promises";
 import { dirname } from "path";
-import { isNumericSample, statisticsFrom } from "./qvdStatistics.mjs";
+import { statisticsFrom } from "./qvdStatistics.mjs";
 import { qualityMetricsFrom } from "./qvdDataQuality.mjs";
-import { isDateSample, temporalFrom } from "./qvdTemporalAnalysis.mjs";
-import { isStringSample } from "./qvdStringAnalysis.mjs";
+import { temporalFrom } from "./qvdTemporalAnalysis.mjs";
 import {
   BASE_HEAP_BYTES,
   BYTES_PER_DISTINCT_VALUE,
@@ -36,17 +35,12 @@ import { inlineField } from "./exporters/qlikInlineExporter.mjs";
 export const PROFILE_FRESH_VALUES = 50000;
 
 /**
- * The kinds of analysis a field gets, from the values at the rows profileSample.mjs looks at
- * @param {Array<*>} sample - The values
- * @returns {{numeric: boolean, date: boolean, string: boolean}} The kinds
+ * What a field of dates written with slashes is told, when no value says whether the day
+ * or the month comes first (#158): profiling doesn't guess
  */
-function kindsOf(sample) {
-  const numeric = isNumericSample(sample);
-  const date = isDateSample(sample);
-  // String analysis is for a field that is neither numeric nor dates
-  const string = !numeric && !date && isStringSample(sample);
-  return { numeric, date, string };
-}
+export const UNDECIDED_DATE_ORDER_NOTE =
+  "These values look like dates written D/M/YYYY or M/D/YYYY, but no day or month is above 12, " +
+  "so which comes first can't be told. They are profiled as text.";
 
 /**
  * A field's profiling results, from its summary
@@ -90,6 +84,7 @@ function fieldResultOf(fieldName, summary, maxUniqueValues) {
     temporalAnalysis: kinds.date ? temporalFrom(summary.dates) : null,
     isString: kinds.string,
     stringAnalysis: kinds.string ? summary.strings : null,
+    typeNote: summary.undecidedDateOrder ? UNDECIDED_DATE_ORDER_NOTE : null,
     qualityMetrics: qualityMetricsFrom(summary),
   };
 }
@@ -110,7 +105,7 @@ export function profileFields(data, fieldNames, maxUniqueValues = 1000) {
   }
 
   const fields = fieldNames.map((fieldName) =>
-    fieldResultOf(fieldName, summarizeRows(data, fieldName, { maxUniqueValues, decideKinds: kindsOf }), maxUniqueValues)
+    fieldResultOf(fieldName, summarizeRows(data, fieldName, { maxUniqueValues }), maxUniqueValues)
   );
   return {
     error: null,
@@ -255,13 +250,13 @@ export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000
     const fields = [];
     for (const [fieldIndex, fieldName] of fieldNames.entries()) {
       const field = header.fields.find((candidate) => candidate.name === fieldName);
-      const options = { maxUniqueValues, decideKinds: kindsOf, totalRows };
+      const options = { maxUniqueValues, totalRows };
       const progress = (pass, passes, rows) =>
         onProgress?.({ field: fieldName, fieldIndex, fields: fieldNames.length, pass, passes, rows, totalRows });
       let summary;
       if (field) {
         summary = await summarizeAsync(
-          { ...options, symbolCount: field.symbols, toValue: shownValue },
+          { ...options, symbolCount: field.symbols, toValue: shownValue, fieldTags: field.tags },
           async (summarizer, pass) => {
             const passes = summarizer.mostPasses;
             progress(pass, passes, 0);
@@ -271,7 +266,7 @@ export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000
               totalRows,
               signal,
               chunkRows: chunkRows ?? chunkRowsFor(field.symbols, totalRows, PROFILE_FRESH_VALUES),
-              onChunk: ({ codes, symbols, offset }) => summarizer.takeAsync(codes, symbols, offset, signal),
+              onChunk: ({ codes, symbols }) => summarizer.takeAsync(codes, symbols, signal),
               onRows: (rows) => progress(pass, passes, rows),
             });
             await unchanged();
@@ -282,7 +277,7 @@ export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000
         // A field the file doesn't have: no value in any row, as a row object without it
         summary = await summarizeAsync(
           { ...options, symbolCount: 0 },
-          async (summarizer) => summarizer.takeNulls(totalRows, 0),
+          async (summarizer) => summarizer.takeNulls(totalRows),
           signal
         );
       }
@@ -394,14 +389,4 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
   }
 
   return script;
-}
-
-/**
- * Check if file size warrants a warning before profiling
- * @param {number} rowCount - Number of rows in the QVD
- * @param {number} warningThreshold - Row count threshold for warning (default: 100000)
- * @returns {boolean} True if warning should be shown
- */
-export function shouldWarnLargeFile(rowCount, warningThreshold = 100000) {
-  return rowCount > warningThreshold;
 }

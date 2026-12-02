@@ -9,7 +9,9 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 
 /**
  * The distribution of a field's dates, taken a distinct date at a time with its rows
- * The counts are sums, so the order the dates come in doesn't matter.
+ * The counts are sums, so the order the dates come in doesn't matter. A date is a wall
+ * clock held in its Date's UTC fields (#158), so it is bucketed by those, whatever
+ * the time zone the extension runs in.
  */
 export class DateDistribution {
   #byYear = {};
@@ -20,7 +22,7 @@ export class DateDistribution {
 
   /**
    * Take a date
-   * @param {number} time - Its time, as milliseconds since 1970
+   * @param {number} time - Its wall clock, as milliseconds since 1970 in UTC
    * @param {number} count - Rows holding it
    */
   add(time, count) {
@@ -28,19 +30,19 @@ export class DateDistribution {
     this.#empty = false;
 
     // By year
-    const year = date.getFullYear();
+    const year = date.getUTCFullYear();
     this.#byYear[year] = (this.#byYear[year] || 0) + count;
 
     // By month
-    const month = MONTH_NAMES[date.getMonth()];
+    const month = MONTH_NAMES[date.getUTCMonth()];
     this.#byMonth[month] = (this.#byMonth[month] || 0) + count;
 
     // By day of week
-    const dayOfWeek = DAY_NAMES[date.getDay()];
+    const dayOfWeek = DAY_NAMES[date.getUTCDay()];
     this.#byDayOfWeek[dayOfWeek] = (this.#byDayOfWeek[dayOfWeek] || 0) + count;
 
     // By quarter
-    const quarter = `Q${Math.floor(date.getMonth() / 3) + 1} ${year}`;
+    const quarter = `Q${Math.floor(date.getUTCMonth() / 3) + 1} ${year}`;
     this.#byQuarter[quarter] = (this.#byQuarter[quarter] || 0) + count;
   }
 

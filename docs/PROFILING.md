@@ -55,6 +55,18 @@ Each field shows:
 - **Unique Values**: Count of distinct values in the field
 - **NULL/Empty**: Count of null or empty values
 
+### Which Analysis a Field Gets
+
+Each field gets one kind of analysis at most, decided from all of its rows. Nulls, empty values and blank text don't count either way. The kinds are tried in this order:
+
+1. **Dates**, when at least 90% of the rows with a value are dates. A date is one of these:
+   - **A Qlik date or timestamp.** The field is tagged `$date` or `$timestamp`, or the value is a dual whose text shows the date its number is. Qlik doesn't always tag a date field, and it drops the tags from a field with a blank, so the dual is checked too. A plain number is never a date.
+   - **Text in one of the date forms profiling reads:** see [Supported date forms](#temporal-analysis-interpretation).
+2. **Numbers**, when at least 90% of the rows with a value are numbers: the field gets statistics.
+3. **Text**, otherwise: the field gets string analysis.
+
+A field of dates written with slashes, where no day or month is above 12, can't tell whether the day or the month comes first. Profiling doesn't guess. The field gets string analysis, with a note that says why.
+
 ### Statistical Analysis for Numeric Fields
 
 For fields with predominantly numeric values (≥90% numeric), the profiling includes comprehensive statistical analysis:
@@ -94,26 +106,26 @@ Using the 1.5 × IQR method:
 
 ### Temporal Analysis for Date/Timestamp Fields
 
-For fields with predominantly date or timestamp values (≥80% valid dates), the profiling includes specialized temporal analysis:
+For fields with predominantly date or timestamp values (≥90% dates), the profiling includes specialized temporal analysis.
+
+Dates and times are wall clocks, as Qlik's are. A date is shown, and counted by year, month and weekday, as it is in the file, whatever time zone VS Code runs in.
 
 #### Date Range Analysis
-- **Earliest Date**: The oldest date in the dataset
+- **Earliest Date**: The oldest date in the dataset. A field of timestamps shows the time of day too.
 - **Latest Date**: The most recent date in the dataset
 - **Time Span**: Human-readable description of the total time period (e.g., "2 years, 3 months", "45 days", "3 weeks")
-- **Format Detection**: Automatically identifies the date format used
-  - ISO 8601 date (YYYY-MM-DD)
-  - ISO 8601 with time (YYYY-MM-DDTHH:mm:ss.sssZ)
-  - Unix timestamp (milliseconds or seconds)
-  - US format (M/D/YYYY)
-  - EU format (D.M.YYYY)
-  - Compact format (YYYYMMDD)
-  - Mixed or other formats
+- **Format**: How the dates are stored
+  - Qlik date or Qlik timestamp, with one of the field's values as Qlik shows it
+  - YYYY-MM-DD
+  - D.M.YYYY
+  - D/M/YYYY or M/D/YYYY, whichever the field's values tell
+  - "with time" after a text form whose values have a time of day
 
 **Example:**
 - Earliest: 2022-01-01
 - Latest: 2024-12-31
 - Time Span: 3 years
-- Format: ISO 8601 date (YYYY-MM-DD)
+- Format: Qlik date, shown as 2022-01-01
 
 #### Temporal Distribution
 Distribution of dates across different time periods:
@@ -187,8 +199,8 @@ This helps identify:
 #### Data Quality Metrics
 Specific quality metrics for temporal data:
 
-- **Valid Dates**: Count of successfully parsed dates
-- **Invalid Dates**: Count of values that couldn't be parsed as dates
+- **Valid Dates**: Count of rows whose value is a date
+- **Invalid Dates**: Count of rows whose value isn't a date: other text, a number, or a date that doesn't exist, such as 31.02.2023
 - **Null Count**: Number of null or empty values
 - **Valid Percentage**: Percentage of total values that are valid dates
 
@@ -516,7 +528,7 @@ Use temporal analysis for date/timestamp fields:
 
 **Example:** Profile a `transaction_date` field:
 - Date Range: 2022-01-01 to 2024-12-31 (3 years)
-- Format: ISO 8601 (YYYY-MM-DD)
+- Format: YYYY-MM-DD
 - Yearly Distribution: 2022 (12,450), 2023 (18,720), 2024 (22,130) - showing growth
 - Gap Analysis: 15 gaps detected, largest gap 21 days (holiday period)
 - Coverage: 94.2% (expected vs. actual)
@@ -549,7 +561,7 @@ Profiling reads only the fields selected, one after another, through the QVD's c
 
 A field is read two or three times:
 
-1. Each distinct value's rows are counted. The sum of the numbers is taken, and the rows that tell the field's kind are looked at.
+1. Each distinct value's rows are counted, and what each value is as a number and as a date is noted. The sum of the numbers is taken. At the end of this pass, the field's kind of analysis is decided from all of its rows.
 2. Each distinct value is analyzed once, at its first row, now that its rows are known: the distribution, duplicates and evenness, string analysis and dates. Each row adds to the variance.
 3. For a numeric field, each row adds to the skewness and kurtosis.
 
@@ -652,17 +664,22 @@ The quality score (0-100) is calculated based on multiple factors:
 
 ### Temporal Analysis Interpretation
 
-**Supported Date Formats**
+**Supported Date Forms**
 
-The temporal analysis automatically detects and parses these date formats:
+Qlik's own dates and timestamps are recognised from the QVD itself: see [Which Analysis a Field Gets](#which-analysis-a-field-gets). Dates written as text are read in these forms, strictly:
 
-1. **ISO 8601 Date**: `YYYY-MM-DD` (e.g., `2024-01-15`)
-2. **ISO 8601 DateTime**: `YYYY-MM-DDTHH:mm:ss.sssZ` (e.g., `2024-01-15T10:30:00.000Z`)
-3. **Unix Timestamp (milliseconds)**: 13-digit number (e.g., `1704067200000`)
-4. **Unix Timestamp (seconds)**: 10-digit number (e.g., `1704067200`)
-5. **US Date Format**: `M/D/YYYY` or `MM/DD/YYYY` (e.g., `1/15/2024`, `01/15/2024`)
-6. **EU Date Format**: `D.M.YYYY` or `DD.MM.YYYY` (e.g., `15.1.2024`, `15.01.2024`)
-7. **Compact Format**: `YYYYMMDD` (e.g., `20240115`)
+1. **Year first**: `YYYY-MM-DD`, month and day with one digit or two (e.g., `2024-01-15`, `2016-1-13`)
+2. **Day first, with dots**: `D.M.YYYY` (e.g., `15.1.2024`, `15.01.2024`)
+3. **With slashes**: `D/M/YYYY` or `M/D/YYYY` (e.g., `15/01/2024`, `1/15/2024`). A field decides which, from a value whose first or second part is above 12. Where no value tells, the field isn't read as dates.
+
+Any of them may have a time of day after it, such as `10:30`, `10:30:00`, `10:30:00.250` or `10:30:00 PM`, and the year-first form a `T` before it and a time zone after it (`2024-01-15T10:30:00Z`). The date and time are taken as written.
+
+What isn't read as a date:
+
+- A year with fewer than four digits, such as `1/15/24`
+- A date that doesn't exist, such as `31.02.2023`, rather than one rolled over into another month
+- A number, such as `20240115` or a Unix timestamp like `1704067200`, unless the QVD says the field holds dates
+- A month written out, such as `January 15, 2024`. String analysis still counts it as a date string.
 
 **Gap Analysis Guidelines**
 

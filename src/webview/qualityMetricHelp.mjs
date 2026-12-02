@@ -69,11 +69,11 @@ export const metricHelpContent = {
 
   // Temporal Analysis Metrics
   temporalEarliest: {
-    text: "The oldest date found in the field. Helps identify the beginning of your time series data.",
+    text: "The oldest date found in the field, as its wall clock, whatever your time zone. A field of timestamps shows the time of day too.",
     link: "https://en.wikipedia.org/wiki/Time_series",
   },
   temporalLatest: {
-    text: "The most recent date found in the field. Helps identify the end of your time series data.",
+    text: "The most recent date found in the field, as its wall clock, whatever your time zone. A field of timestamps shows the time of day too.",
     link: "https://en.wikipedia.org/wiki/Time_series",
   },
   temporalTimeSpan: {
@@ -81,7 +81,7 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Time_series",
   },
   temporalFormat: {
-    text: "The detected date format used in the field. Supports ISO 8601, Unix timestamps, US/EU formats, and more. Higher confidence indicates more consistent formatting.",
+    text: "How the field's dates are stored. A Qlik date or timestamp is a number the QVD says is a date, shown as Qlik shows it. Text dates are read as YYYY-MM-DD, D.M.YYYY, or D/M/YYYY or M/D/YYYY, with or without a time; a day or month above 12 tells which order slashes are in.",
     link: "https://en.wikipedia.org/wiki/ISO_8601",
   },
   temporalHasGaps: {
@@ -125,11 +125,11 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Fiscal_quarter",
   },
   temporalValidDates: {
-    text: "Number of values that were successfully parsed as valid dates. Higher counts indicate better data quality.",
+    text: "Number of rows whose value is a date: a Qlik date, or text in one of the date forms profiling reads. A field gets a temporal analysis when nine in ten of its rows with a value are dates.",
     link: "https://en.wikipedia.org/wiki/Data_quality",
   },
   temporalInvalidDates: {
-    text: "Number of values that could not be parsed as dates. High counts may indicate formatting issues or data quality problems.",
+    text: "Number of rows whose value isn't a date: other text, a number, or a date that doesn't exist, such as 31.02.2023. High counts may indicate formatting issues or data quality problems.",
     link: "https://en.wikipedia.org/wiki/Data_quality",
   },
   temporalValidPercentage: {
