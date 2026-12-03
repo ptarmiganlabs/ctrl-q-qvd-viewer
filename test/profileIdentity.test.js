@@ -16,6 +16,8 @@ let legacyTrends;
 let cellValue;
 let qvdDates;
 let dateDetection;
+let temporalAnalysis;
+let dateRange;
 let profiler;
 let fieldSummary;
 let columnScan;
@@ -335,6 +337,58 @@ function oneKindWithDates(field, data, { raw, tags = [] } = {}) {
 }
 
 /**
+ * A field's reference result with #169 made: a date field's dates come in a calendar
+ * unit, its cadence, rather than a day at a time, and dates far from the rest, such as
+ * 9999-12-31, are left out of it. The frozen gaps and trends assume daily data, so a
+ * date field's cadence, the dates left out, gaps and trends are what src/temporal gives
+ * for the distinct dates the frozen reference reads from all of the field's rows, and
+ * how many rows hold each: the identity test still fails if profiling a file in chunks
+ * gives src/temporal other dates or counts. Its span is described in calendar months,
+ * by src/temporal too. test/temporalCadence.test.js checks those on their own. Its
+ * quarters are in time order, by year and then quarter, rather than sorted as text.
+ * @param {object} field - The field's results, made as oneKindWithDates() makes them
+ * @param {Array<Object>} data - The rows, as the reader shows them
+ * @param {{raw?: Array<*>, tags?: Array<string>}} [qvd] - For a QVD's field, its values
+ *   read with duals, and its tags
+ * @returns {object} The result profiling gives since #169
+ */
+function calendarCadence(field, data, { raw, tags = [] } = {}) {
+  const temporal = field.temporalAnalysis;
+  if (!temporal?.isDate) {
+    return field;
+  }
+  const shown = data.map((row) => row[field.fieldName]);
+  const rowsOf = new Map();
+  for (const row of referenceDates(shown, raw ?? shown, tags).rows) {
+    if (row) {
+      rowsOf.set(row.time, (rowsOf.get(row.time) ?? 0) + 1);
+    }
+  }
+  const times = [...rowsOf.keys()].sort((a, b) => a - b);
+  const quarterOrder = ({ period }) => {
+    const [quarter, year] = period.split(" ");
+    return Number(year) * 4 + Number(quarter.slice(1));
+  };
+  const { format, timestamps } = temporal.range;
+  return {
+    ...field,
+    temporalAnalysis: {
+      ...temporal,
+      range: { ...temporal.range, spanDescription: dateRange.calculateDateRange(times, format, timestamps).spanDescription },
+      distribution: {
+        ...temporal.distribution,
+        byQuarter: [...temporal.distribution.byQuarter].sort((a, b) => quarterOrder(a) - quarterOrder(b)),
+      },
+      ...temporalAnalysis.cadenceAnalysis(
+        times,
+        times.map((time) => rowsOf.get(time)),
+        timestamps
+      ),
+    },
+  };
+}
+
+/**
  * The frozen profiler's results, with the changes made to profiling on purpose since
  * it was frozen: see test/legacyProfiler/README.md
  * @param {Array<Object>} data - The rows
@@ -347,13 +401,10 @@ function referenceProfile(data, fieldNames, qvd) {
   const result = legacy.profileFields(data, fieldNames);
   return {
     ...result,
-    fields: result.fields.map((field) =>
-      markedNoValueRow(
-        constantNotSkewed(
-          oneKindWithDates(field, data, { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] })
-        )
-      )
-    ),
+    fields: result.fields.map((field) => {
+      const fieldQvd = { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] };
+      return markedNoValueRow(constantNotSkewed(calendarCadence(oneKindWithDates(field, data, fieldQvd), data, fieldQvd)));
+    }),
   };
 }
 
@@ -402,6 +453,8 @@ suite("Profiling Identity Test Suite", function () {
     cellValue = await import("../src/cellValue.mjs");
     qvdDates = await import("../src/qvdDates.mjs");
     dateDetection = await import("../src/temporal/dateDetection.mjs");
+    temporalAnalysis = await import("../src/qvdTemporalAnalysis.mjs");
+    dateRange = await import("../src/temporal/dateRange.mjs");
     profiler = await import("../src/qvdProfiler.mjs");
     fieldSummary = await import("../src/fieldSummary.mjs");
     columnScan = await import("../src/columnScan.mjs");

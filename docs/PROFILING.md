@@ -113,7 +113,9 @@ Dates and times are wall clocks, as Qlik's are. A date is shown, and counted by 
 #### Date Range Analysis
 - **Earliest Date**: The oldest date in the dataset. A field of timestamps shows the time of day too.
 - **Latest Date**: The most recent date in the dataset
-- **Time Span**: Human-readable description of the total time period (e.g., "2 years, 3 months", "45 days", "3 weeks")
+- **Time Span**: The time from the earliest date to the latest, in calendar months and years ("2 years, 3 months", "11 months"), or under a month in weeks and days ("3 weeks, 2 days"). A date stands for its whole day, so dates span to the end of the last one: 2023-01-01 to 2023-12-31 is 1 year, 2023-01-15 to 2023-03-14 is 2 months, and 2023-01-01 to 2023-01-07 is 1 week. A month runs to the same day of the next month, or to its last day if it is shorter: 2023-01-29 to 2023-02-27 is 1 month, as is 2023-01-31 to 2023-02-27. Timestamps span the time from the first to the last, time of day included; on two days less than a day apart, in hours.
+- **Cadence**: The calendar unit the dates come in: daily, the days of the week the field uses (such as Monday to Friday), weekly, monthly, quarterly or yearly. See [Cadence](#cadence) below.
+- **Left Out**: Dates at either end far from the rest, such as `9999-12-31`, with their rows, when there are any. See [Dates Far from the Rest](#dates-far-from-the-rest) below.
 - **Format**: How the dates are stored
   - Qlik date or Qlik timestamp, with one of the field's values as Qlik shows it
   - YYYY-MM-DD
@@ -125,6 +127,7 @@ Dates and times are wall clocks, as Qlik's are. A date is shown, and counted by 
 - Earliest: 2022-01-01
 - Latest: 2024-12-31
 - Time Span: 3 years
+- Cadence: Daily
 - Format: Qlik date, shown as 2022-01-01
 
 #### Temporal Distribution
@@ -133,7 +136,7 @@ Distribution of dates across different time periods:
 - **Yearly Distribution**: Count of records per year
 - **Monthly Distribution**: Count of records per month (January through December)
 - **Day of Week Distribution**: Count of records per day (Sunday through Saturday)
-- **Quarterly Distribution**: Count of records per quarter (Q1-Q4 by year)
+- **Quarterly Distribution**: Count of records per quarter (Q1-Q4 by year), in time order: by year, then quarter
 
 **Example:**
 ```
@@ -148,42 +151,59 @@ This helps identify:
 - Data collection patterns
 - Weekday vs. weekend activity
 
+#### Cadence
+Gaps and trends are counted in the calendar unit the dates come in, the field's cadence, not in days. A field of monthly dates misses a month when a month has no date, not 30 days; one of weekday dates has no gap over a weekend.
+
+The cadence is inferred from the field's distinct calendar days. A timestamp counts as the day it falls on, whatever its time of day; a week starts on a Monday.
+
+- **Units**: day, the days of the week the field uses, week, month, quarter and year.
+- **A unit fits** the days when nine in ten of them are alone in their period: a month with one date, a week with one date. Day always fits.
+- **The days of the week a field uses** are all but those that together hold one in ten of its days or fewer, the emptiest first: Monday to Friday, Monday to Saturday, Sunday to Thursday, or Monday, Wednesday and Friday. A day the field doesn't use counts as the used day before it. They fit when they are two to six days of the week, and the dates step over the others at least twice, as from a Friday to the Monday after it: once could be chance.
+- **A unit is regular** when at least half the steps between the periods the dates fall in are one period.
+- **The cadence** is the coarsest unit that fits and is regular.
+
+So the first of each month, the last day of each month, or the first weekday of each month are all monthly, and a stray date, one in ten or fewer, doesn't change that: it falls in its month like any other. Dates kept Monday to Saturday are "Daily, Monday to Saturday", with no gap on Sundays.
+
+A field has no cadence when it has fewer than four distinct days ("Too few dates to tell"), or when no unit fits and is regular ("No regular calendar unit"): birth dates, release dates, dates every other week or every half year, or on scattered days. Such a field gets no gap figures, as counting days missing between dates that were never daily says nothing.
+
+#### Dates Far from the Rest
+Qlik data holds dates that stand for no date: `9999-12-31` in the ValidTo field of a record still valid, or `1899-12-30` and `1900-01-01` for a date stored as zero. Counted with the rest, one such date would make millions of missing days, and decades of empty periods in the trend.
+
+A date, or a few dates, at either end is far from the rest when the step to the rest is more than a year, and more than twice the rest's whole span. Nearer, it may be one of them: a date a month after a few weeks of others is a gap, which is what gap detection is there to show. How many rows hold it doesn't matter, as `9999-12-31` often holds most of a ValidTo field's rows. The dates left out are one in ten of the field's distinct days at most, or one, so that a real part of the data, such as a year of it long before the rest, is kept.
+
+Dates far from the rest are left out of the cadence, gaps and trend, and listed as **Left Out**, for example "1 date far from the rest: 9999-12-31 (1,234 rows)". The date range and the distributions still show them.
+
 #### Gap Detection
-Identifies missing dates in sequences and measures data coverage:
+Counts the periods of the cadence with no date, from the earliest date's period to the latest's:
 
-- **Has Gaps**: Whether any gaps exist in the date sequence
-- **Gap Count**: Number of gaps detected
-- **Largest Gap**: The longest period without data (in days)
-- **Coverage**: Percentage of expected dates that are present
-  - 100% = No missing dates
-  - <100% = Some dates are missing in the sequence
-- **Expected vs. Actual**: Comparison of expected dates in range vs. actual dates
+- **Has Gaps**: Whether any period between the first and the last has no date. "Not counted: no cadence" for a field without one
+- **Gap Count**: Runs of periods with no date: two missing months in a row are one gap
+- **Coverage**: The periods with a date, out of those from the first date's to the last date's, as a percentage and as counts in the cadence's unit
+- **Largest Gap**: The run that misses the most periods, in the cadence's unit. The gaps, the ten largest of them listed largest first, go from the last date before each to the first date after it
 
-**Example:**
+**Example** (monthly dates, May and June 2024 missing):
 - Has Gaps: Yes
-- Gap Count: 3
-- Largest Gap: 14 days (from 2024-06-15 to 2024-06-29)
-- Coverage: 92.5% (334 actual dates vs. 361 expected)
+- Gap Count: 1
+- Coverage: 94.4% (34 of 36 months)
+- Largest Gap: 2 missing months
 
 This helps identify:
 - Data collection issues
-- Business closure periods (holidays, weekends)
+- Business closure periods (holidays)
 - System downtime or data loss
 - Incomplete data sets
 
 #### Time Series Trends
-Analysis of temporal patterns and trends over time:
+Fits a straight line to the rows per calendar period, from the first date's period to the last's:
 
-- **Trend Type**: Classification of the overall pattern
-  - Strong Growth: Significant increase over time
-  - Moderate Growth: Steady increase over time
-  - Constant: Relatively stable over time
-  - Moderate Decline: Steady decrease over time
-  - Strong Decline: Significant decrease over time
-  - Insufficient Data: Too few data points for analysis
+- **Periods**: days over a span of a month or less, weeks over a year or less, months beyond, but never finer than the cadence: weekday dates are counted per weekday, so weekends aren't empty days, and quarterly dates per quarter. A period with no rows counts as none, rather than being left out.
+- **Partial periods**: a first or last period the dates may not fill is left out. That is one where a step of the cadence (a day, without one) before the first date, or after the last, is still in that period: a span that ends on a Wednesday leaves its last week out. A period of the cadence's own unit is never partial, with two exceptions. Counted by day, the first and last days of timestamps with a time of day are left out, as an extract of them most often starts and ends at some time of day; timestamps all at midnight have whole days, as dates do. And a first date on a day of the week a weekday field doesn't use, such as a stray Saturday, falls in the used day before it, which has no date of its own, so that period is left out.
+- **Trend Type**: Classification of the slope, relative to the mean rows per period
+  - Strong Growth / Strong Decline: more than 20% of the mean per period
+  - Moderate Growth / Moderate Decline: 5% to 20%
+  - Constant: under 5%
+  - Insufficient Data: fewer than four distinct days, fewer than three complete periods, or no rows in any complete period
 - **Description**: Human-readable explanation of the trend
-- **Group Unit**: Time period used for analysis (day/week/month based on data span)
-- **Period Count**: Number of time periods analyzed
 
 **Example:**
 - Trend Type: Moderate Growth
@@ -530,10 +550,11 @@ Use temporal analysis for date/timestamp fields:
 
 **Example:** Profile a `transaction_date` field:
 - Date Range: 2022-01-01 to 2024-12-31 (3 years)
+- Cadence: Daily
 - Format: YYYY-MM-DD
 - Yearly Distribution: 2022 (12,450), 2023 (18,720), 2024 (22,130) - showing growth
-- Gap Analysis: 15 gaps detected, largest gap 21 days (holiday period)
-- Coverage: 94.2% (expected vs. actual)
+- Gap Analysis: 15 gaps, largest gap 21 missing days (holiday period)
+- Coverage: 94.5% (1,036 of 1,096 days)
 - Trend: Strong growth trend detected
 - Day of Week: Higher activity Monday-Friday, lower on weekends
 
@@ -685,10 +706,14 @@ What isn't read as a date:
 
 **Gap Analysis Guidelines**
 
-- **No Gaps (100% coverage)**: Complete data set, all expected dates present
-- **High Coverage (90-99%)**: Mostly complete with minor gaps (holidays, weekends)
+Coverage is counted in the field's cadence: days, the days of the week it uses, weeks, months, quarters or years. A weekday field has no gaps over weekends, and a monthly one none between the first of one month and the next.
+
+- **No Gaps (100% coverage)**: Complete data set, every period from the first to the last has a date
+- **High Coverage (90-99%)**: Mostly complete with minor gaps (holidays)
 - **Medium Coverage (70-89%)**: Significant gaps, investigate data collection
 - **Low Coverage (<70%)**: Major data quality issues, requires attention
+- **Not counted**: The field has no cadence: too few dates, or dates in no regular calendar unit
+- **Left Out**: Dates far from the rest, such as `9999-12-31`, aren't counted: check that they stand for no date
 
 **Trend Interpretation**
 

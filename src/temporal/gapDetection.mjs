@@ -1,69 +1,87 @@
 /**
  * Gap Detection Analysis
- * Detects missing dates in sequences and calculates coverage
+ * Counts the periods of a field's cadence that have no date, and its coverage (#169)
+ */
+
+import { periodsName } from "./cadence.mjs";
+
+// The gaps listed, the largest first
+const LISTED_GAPS = 10;
+
+/**
+ * A run of periods with no date
+ * @typedef {object} Gap
+ * @property {Date} from - The last date before it
+ * @property {Date} to - The first date after it
+ * @property {number} missing - The periods it leaves out
+ * @property {string} description - Those, for a person: "2 missing months"
  */
 
 /**
- * Detect gaps in date sequences
- * Rows that share a date are no gap, so only the distinct dates are looked at.
- * @param {Float64Array} times - Each distinct date's time, as milliseconds since 1970, in ascending order
- * @param {number} dateCount - Rows with a date, the distinct ones' repeats included
- * @param {number} expectedGapDays - Expected gap between consecutive dates (default: 1)
- * @returns {Object} Gap detection analysis
+ * Count the gaps in a field's dates, in its cadence
+ * Each period of the cadence from the first date's to the last date's is expected to
+ * hold a date, and a gap is a run of periods that hold none. Rows that share a date,
+ * or dates that share a period, are no gap.
+ * @param {{days: Array<number>, first: Array<number>, last: Array<number>}} calendar -
+ *   The field's distinct calendar days, in ascending order, and the time of each one's
+ *   first and last date: see calendarDays()
+ * @param {import("./cadence.mjs").CalendarUnit} unit - The cadence's calendar unit
+ * @returns {{unit: string, hasGaps: boolean, gapCount: number, missingPeriods: number,
+ *   largestGap: Gap|null, gaps: Array<Gap>, coverage: number, expectedPeriods: number,
+ *   presentPeriods: number, periodName: string}} The gaps, the largest ten of them
+ *   listed largest first, and the share of expected periods that hold a date
  */
-export function detectDateGaps(times, dateCount, expectedGapDays = 1) {
-  if (dateCount < 2) {
-    return {
-      hasGaps: false,
-      gapCount: 0,
-      largestGap: null,
-      gaps: [],
-      coverage: 100,
-    };
-  }
-
-  const gaps = [];
+export function detectDateGaps({ days, first, last }, unit) {
+  // The largest gaps so far, largest first, the earlier first of the same size: kept
+  // to the ten listed, as a field can have tens of thousands
+  const largest = [];
   let gapCount = 0;
-  const expectedGapMs = expectedGapDays * 24 * 60 * 60 * 1000;
-  let largestGap = null;
-
-  for (let i = 1; i < times.length; i++) {
-    const gapMs = times[i] - times[i - 1];
-    const gapDays = gapMs / (24 * 60 * 60 * 1000);
-
-    // Consider it a gap if it's significantly larger than expected
-    // Using 1.5x multiplier to allow for minor variations (e.g., weekends in daily data)
-    if (gapMs > expectedGapMs * 1.5) {
-      const gap = {
-        from: new Date(times[i - 1]),
-        to: new Date(times[i]),
-        days: Math.floor(gapDays),
-      };
-      gapCount++;
-      // The first 10 are listed
-      if (gaps.length < 10) {
-        gaps.push(gap);
+  let missingPeriods = 0;
+  let presentPeriods = 0;
+  let previous = null;
+  let previousLast = 0;
+  let firstPeriod = 0;
+  for (let i = 0; i < days.length; i++) {
+    const period = unit.period(days[i]);
+    if (period !== previous) {
+      if (previous === null) {
+        firstPeriod = period;
+      } else if (period - previous > 1) {
+        const missing = period - previous - 1;
+        missingPeriods += missing;
+        gapCount++;
+        if (largest.length < LISTED_GAPS || missing > largest[largest.length - 1].missing) {
+          let at = largest.length;
+          while (at > 0 && missing > largest[at - 1].missing) {
+            at--;
+          }
+          largest.splice(at, 0, { from: previousLast, to: first[i], missing });
+          largest.length = Math.min(largest.length, LISTED_GAPS);
+        }
       }
-
-      if (largestGap === null || gapDays > largestGap.days) {
-        largestGap = gap;
-      }
+      presentPeriods++;
+      previous = period;
     }
+    previousLast = last[i];
   }
 
-  // Calculate coverage (actual unique dates vs. expected dates in range)
-  const totalSpanDays = Math.floor((times[times.length - 1] - times[0]) / (24 * 60 * 60 * 1000));
-  const expectedDates = Math.floor(totalSpanDays / expectedGapDays) + 1;
-  const actualUniqueDates = times.length;
-  const coverage = expectedDates > 0 ? (actualUniqueDates / expectedDates) * 100 : 100;
-
+  const expectedPeriods = previous === null ? 0 : previous - firstPeriod + 1;
+  const gaps = largest.map(({ from, to, missing }) => ({
+    from: new Date(from),
+    to: new Date(to),
+    missing,
+    description: periodsName(unit, missing, "missing"),
+  }));
   return {
+    unit: unit.name,
     hasGaps: gapCount > 0,
     gapCount,
-    largestGap,
+    missingPeriods,
+    largestGap: gaps[0] ?? null,
     gaps,
-    coverage: Math.min(100, coverage),
-    expectedDates,
-    actualDates: actualUniqueDates,
+    coverage: expectedPeriods > 0 ? (presentPeriods / expectedPeriods) * 100 : 100,
+    expectedPeriods,
+    presentPeriods,
+    periodName: unit.names[1],
   };
 }

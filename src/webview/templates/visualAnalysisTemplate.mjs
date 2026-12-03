@@ -597,6 +597,26 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
             </div>
             <div class="stat-item">
                 <span class="stat-label">
+                    Cadence
+                    ${createHelpIconHtml("temporalCadence")}
+                </span>
+                <span class="stat-value">${fieldResult.temporalAnalysis.cadence.description}</span>
+            </div>
+            ${
+              fieldResult.temporalAnalysis.outliers
+                ? html`
+            <div class="stat-item" style="grid-column: span 2;">
+                <span class="stat-label">
+                    Left Out
+                    ${createHelpIconHtml("temporalOutliers")}
+                </span>
+                <span class="stat-value">${fieldResult.temporalAnalysis.outliers.description}</span>
+            </div>
+            `
+                : ""
+            }
+            <div class="stat-item">
+                <span class="stat-label">
                     Format
                     ${createHelpIconHtml("temporalFormat")}
                 </span>
@@ -671,10 +691,10 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
             : ""
         }
         
+        <h3 style="margin: 15px 0 10px 0; font-size: 1em; color: var(--vscode-descriptionForeground);">Gap Analysis</h3>
         ${
           fieldResult.temporalAnalysis.gaps
             ? html`
-        <h3 style="margin: 15px 0 10px 0; font-size: 1em; color: var(--vscode-descriptionForeground);">Gap Analysis</h3>
         <div class="stats-container" style="margin-bottom: 15px;">
             <div class="stat-item">
                 <span class="stat-label">
@@ -690,18 +710,14 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                     Gap Count
                     ${createHelpIconHtml("temporalGapCount")}
                 </span>
-                <span class="stat-value">${
-                  fieldResult.temporalAnalysis.gaps.gapCount
-                }</span>
+                <span class="stat-value">${fieldResult.temporalAnalysis.gaps.gapCount.toLocaleString("en-US")}</span>
             </div>
             <div class="stat-item">
                 <span class="stat-label">
                     Coverage
                     ${createHelpIconHtml("temporalCoverage")}
                 </span>
-                <span class="stat-value">${fieldResult.temporalAnalysis.gaps.coverage.toFixed(
-                  1
-                )}%</span>
+                <span class="stat-value">${fieldResult.temporalAnalysis.gaps.coverage.toFixed(1)}% (${fieldResult.temporalAnalysis.gaps.presentPeriods.toLocaleString("en-US")} of ${fieldResult.temporalAnalysis.gaps.expectedPeriods.toLocaleString("en-US")} ${fieldResult.temporalAnalysis.gaps.periodName})</span>
             </div>
             ${
               fieldResult.temporalAnalysis.gaps.largestGap
@@ -711,16 +727,24 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                     Largest Gap
                     ${createHelpIconHtml("temporalLargestGap")}
                 </span>
-                <span class="stat-value">${
-                  fieldResult.temporalAnalysis.gaps.largestGap.days
-                } days</span>
+                <span class="stat-value">${fieldResult.temporalAnalysis.gaps.largestGap.description}</span>
             </div>
             `
                 : ""
             }
         </div>
         `
-            : ""
+            : html`
+        <div class="stats-container" style="margin-bottom: 15px;">
+            <div class="stat-item">
+                <span class="stat-label">
+                    Has Gaps
+                    ${createHelpIconHtml("temporalHasGaps")}
+                </span>
+                <span class="stat-value">Not counted: no cadence</span>
+            </div>
+        </div>
+        `
         }
         
         ${

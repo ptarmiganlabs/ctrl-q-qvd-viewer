@@ -8,6 +8,16 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June',
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 /**
+ * Where a quarter comes in time: by its year, then by the quarter (#169)
+ * @param {string} quarter - The quarter, as "Q1 2024"
+ * @returns {number} Its quarters since year 0
+ */
+function quarterOrder(quarter) {
+  const [q, year] = quarter.split(' ');
+  return Number(year) * 4 + Number(q.slice(1));
+}
+
+/**
  * The distribution of a field's dates, taken a distinct date at a time with its rows
  * The counts are sums, so the order the dates come in doesn't matter. A date is a wall
  * clock held in its Date's UTC fields (#158), so it is bucketed by those, whatever
@@ -74,8 +84,8 @@ export class DateDistribution {
       .filter(item => item.count > 0);
 
     const sortedQuarters = Object.entries(this.#byQuarter)
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([quarter, count]) => ({ period: quarter, count }));
+      .map(([quarter, count]) => ({ period: quarter, count }))
+      .sort((a, b) => quarterOrder(a.period) - quarterOrder(b.period));
 
     return {
       byYear: sortedYears,

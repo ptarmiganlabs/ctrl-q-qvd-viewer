@@ -2413,6 +2413,22 @@ export function getHtmlForWebview(header, webview, context) {
                                 </div>
                                 <div class="stat-item">
                                     <span class="stat-label">
+                                        Cadence
+                                        \${createHelpIcon('temporalCadence')}
+                                    </span>
+                                    <span class="stat-value">\${temporal.cadence.description}</span>
+                                </div>
+                                \${temporal.outliers ? html\`
+                                <div class="stat-item" style="grid-column: span 2;">
+                                    <span class="stat-label">
+                                        Left Out
+                                        \${createHelpIcon('temporalOutliers')}
+                                    </span>
+                                    <span class="stat-value">\${temporal.outliers.description}</span>
+                                </div>
+                                \` : ''}
+                                <div class="stat-item">
+                                    <span class="stat-label">
                                         Format
                                         \${createHelpIcon('temporalFormat')}
                                     </span>
@@ -2472,9 +2488,9 @@ export function getHtmlForWebview(header, webview, context) {
                         </div>
                         \` : ''}
                         
-                        \${temporal.gaps ? html\`
                         <div class="statistics-section" style="margin-top: 15px;">
                             <h5 style="margin: 0 0 10px 0; color: var(--vscode-descriptionForeground); font-size: 0.9em;">Gap Analysis</h5>
+                            \${temporal.gaps ? html\`
                             <div class="stats-container" style="margin-bottom: 15px;">
                                 <div class="stat-item">
                                     <span class="stat-label">
@@ -2488,14 +2504,14 @@ export function getHtmlForWebview(header, webview, context) {
                                         Gap Count
                                         \${createHelpIcon('temporalGapCount')}
                                     </span>
-                                    <span class="stat-value">\${temporal.gaps.gapCount}</span>
+                                    <span class="stat-value">\${temporal.gaps.gapCount.toLocaleString('en-US')}</span>
                                 </div>
                                 <div class="stat-item">
                                     <span class="stat-label">
                                         Coverage
                                         \${createHelpIcon('temporalCoverage')}
                                     </span>
-                                    <span class="stat-value">\${temporal.gaps.coverage.toFixed(1)}%</span>
+                                    <span class="stat-value">\${temporal.gaps.coverage.toFixed(1)}% (\${temporal.gaps.presentPeriods.toLocaleString('en-US')} of \${temporal.gaps.expectedPeriods.toLocaleString('en-US')} \${temporal.gaps.periodName})</span>
                                 </div>
                                 \${temporal.gaps.largestGap ? html\`
                                 <div class="stat-item">
@@ -2503,12 +2519,22 @@ export function getHtmlForWebview(header, webview, context) {
                                         Largest Gap
                                         \${createHelpIcon('temporalLargestGap')}
                                     </span>
-                                    <span class="stat-value">\${temporal.gaps.largestGap.days} days</span>
+                                    <span class="stat-value">\${temporal.gaps.largestGap.description}</span>
                                 </div>
                                 \` : ''}
                             </div>
+                            \` : html\`
+                            <div class="stats-container" style="margin-bottom: 15px;">
+                                <div class="stat-item">
+                                    <span class="stat-label">
+                                        Has Gaps
+                                        \${createHelpIcon('temporalHasGaps')}
+                                    </span>
+                                    <span class="stat-value">Not counted: no cadence</span>
+                                </div>
+                            </div>
+                            \`}
                         </div>
-                        \` : ''}
                         
                         \${temporal.trends ? html\`
                         <div class="statistics-section" style="margin-top: 15px;">

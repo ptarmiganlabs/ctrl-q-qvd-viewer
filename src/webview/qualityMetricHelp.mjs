@@ -77,31 +77,39 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Time_series",
   },
   temporalTimeSpan: {
-    text: "The total time period covered by the data, displayed in human-readable format (e.g., '2 years, 3 months'). Uses approximate values for readability.",
+    text: "The time from the earliest date to the latest, in calendar months and years (e.g., '2 years, 3 months'), or under a month in weeks and days. Dates span to the end of the last one, so 1 January to 31 December is a year; timestamps span the time from the first to the last, and on two days less than a day apart read in hours.",
     link: "https://en.wikipedia.org/wiki/Time_series",
   },
   temporalFormat: {
     text: "How the field's dates are stored. A Qlik date or timestamp is a number the QVD says is a date, shown as Qlik shows it. Text dates are read as YYYY-MM-DD, D.M.YYYY, or D/M/YYYY or M/D/YYYY, with or without a time; a day or month above 12 tells which order slashes are in.",
     link: "https://en.wikipedia.org/wiki/ISO_8601",
   },
+  temporalCadence: {
+    text: "The calendar unit the dates come in: daily, the days of the week the field uses (such as Monday to Friday), weekly, monthly, quarterly or yearly. It is the coarsest unit in which nine in ten of the field's days are alone in their period, and at least half the steps between them are one period. Gaps are counted in it. With fewer than four distinct days, or no such unit, the field has none.",
+    link: "https://en.wikipedia.org/wiki/Time_series",
+  },
+  temporalOutliers: {
+    text: "Dates at either end far from the rest, such as 9999-12-31 for a record still valid or 1899-12-30 for a date stored as zero: the step to the rest is more than a year, and more than twice the rest's whole span. They are left out of the cadence, gaps and trend, but not out of the range or the distributions.",
+    link: "https://en.wikipedia.org/wiki/Outlier",
+  },
   temporalHasGaps: {
-    text: "Indicates whether there are missing dates in the expected sequence. 'Yes' suggests data collection gaps or business closures.",
+    text: "Whether any period of the field's cadence, between the first date's and the last date's, has no date: a month for monthly dates, a weekday for weekday dates. A field with no cadence gets no gap figures.",
     link: "https://en.wikipedia.org/wiki/Missing_data",
   },
   temporalGapCount: {
-    text: "Number of gaps detected in the date sequence. A gap is a period longer than expected between consecutive dates (using 1.5x multiplier for weekends/holidays).",
+    text: "Number of runs of periods with no date, in the field's cadence. Two missing months in a row are one gap.",
     link: "https://en.wikipedia.org/wiki/Missing_data",
   },
   temporalCoverage: {
-    text: "Percentage of expected dates that are present in the dataset (based on unique dates). 100% means no dates are missing in the sequence. Lower values indicate gaps.",
+    text: "The periods of the field's cadence that hold a date, out of those from the first date's period to the last date's. 100% means none is missing.",
     link: "https://en.wikipedia.org/wiki/Data_quality#Completeness",
   },
   temporalLargestGap: {
-    text: "The longest period (in days) without any data. Helps identify major data collection issues or business closure periods.",
+    text: "The run of periods with no date that misses the most of them, in the field's cadence, such as '2 missing months'. Helps identify major data collection issues or business closure periods.",
     link: "https://en.wikipedia.org/wiki/Missing_data",
   },
   temporalTrendType: {
-    text: "Classification of the overall pattern in your time series data:\n\n- Strong/Moderate Growth: Increasing over time\n- Constant: Stable over time\n- Strong/Moderate Decline: Decreasing over time\n\nBased on linear regression analysis.",
+    text: "Classification of the overall pattern in your time series data:\n\n- Strong/Moderate Growth: Increasing over time\n- Constant: Stable over time\n- Strong/Moderate Decline: Decreasing over time\n\nBased on linear regression of the rows per calendar period (day, week or month, never finer than the cadence), empty periods counted as none, and a first or last period the dates may not fill left out. 'Insufficient data' means fewer than four distinct days, fewer than three complete periods, or no rows in any complete period.",
     link: "https://en.wikipedia.org/wiki/Trend_analysis",
   },
   temporalTrendDescription: {

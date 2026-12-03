@@ -502,6 +502,10 @@ export function setupMessageHandler(
               markdownContent += `| Earliest | ${shownDate(temporal.range.earliest, temporal.range.timestamps)} |\n`;
               markdownContent += `| Latest | ${shownDate(temporal.range.latest, temporal.range.timestamps)} |\n`;
               markdownContent += `| Time Span | ${temporal.range.spanDescription} |\n`;
+              markdownContent += `| Cadence | ${temporal.cadence.description} |\n`;
+              if (temporal.outliers) {
+                markdownContent += `| Left Out | ${temporal.outliers.description} |\n`;
+              }
               // A Qlik date's format shows one of the file's values
               markdownContent += `| Format | ${markdownText(temporal.range.format.formatDescription)} |\n`;
 
@@ -553,21 +557,20 @@ export function setupMessageHandler(
                 });
               }
 
-              // Gap analysis
+              // Gap analysis, in the cadence: none without one (#169)
+              markdownContent += `\n### Gap Analysis\n\n`;
+              markdownContent += `| Metric | Value |\n`;
+              markdownContent += `|--------|-------|\n`;
               if (temporal.gaps) {
-                markdownContent += `\n### Gap Analysis\n\n`;
-                markdownContent += `| Metric | Value |\n`;
-                markdownContent += `|--------|-------|\n`;
-                markdownContent += `| Has Gaps | ${
-                  temporal.gaps.hasGaps ? "Yes" : "No"
-                } |\n`;
-                markdownContent += `| Gap Count | ${temporal.gaps.gapCount} |\n`;
-                markdownContent += `| Coverage | ${temporal.gaps.coverage.toFixed(
-                  1
-                )}% |\n`;
-                if (temporal.gaps.largestGap) {
-                  markdownContent += `| Largest Gap | ${temporal.gaps.largestGap.days} days |\n`;
+                const gaps = temporal.gaps;
+                markdownContent += `| Has Gaps | ${gaps.hasGaps ? "Yes" : "No"} |\n`;
+                markdownContent += `| Gap Count | ${gaps.gapCount.toLocaleString("en-US")} |\n`;
+                markdownContent += `| Coverage | ${gaps.coverage.toFixed(1)}% (${gaps.presentPeriods.toLocaleString("en-US")} of ${gaps.expectedPeriods.toLocaleString("en-US")} ${gaps.periodName}) |\n`;
+                if (gaps.largestGap) {
+                  markdownContent += `| Largest Gap | ${gaps.largestGap.description} |\n`;
                 }
+              } else {
+                markdownContent += `| Has Gaps | Not counted: no cadence |\n`;
               }
 
               // Trend analysis
