@@ -4,6 +4,26 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.1...v1.6.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **export:** give each XML column an element of its own ([e4b4a1f](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/e4b4a1f71cb47cd1bffcc275c5c1877e9f591c10))
+* **export:** keep a Qlik script's rows in their columns when the first field is empty ([bb17e18](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/bb17e1896d4f02195a462b1b30a041aa1b552f63))
+* **export:** keep a QVD's field order and names in every format ([9564fe7](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9564fe75aaef54d798b32a91d57ea215e3cc3427))
+* **export:** keep the Qlik scripts whole for line breaks, leading quotes and rows with no value ([7446100](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/74461007bec1f4bd0dea59c641a4da9b7e578036)), closes [#250](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/250)
+* **profiling:** call a field of one value constant, not "Highly Skewed" ([0a44438](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/0a44438bf5c44d5544d59152fe057888f1b3b965)), closes [#238](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/238)
+* **profiling:** fix four small issues the review of [#251](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/251) found ([ba3ded5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/ba3ded56eb64552289d60be6a6641a0b414e3b8e))
+* **profiling:** give each field one kind, and take its dates from the QVD ([9e053ae](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9e053ae144c30636b0a54e36c9ce8ede7abb8dbc)), closes [#158](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/158) [#171](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/171)
+* **profiling:** name the Constant label in its help, and test it on a QVD ([b2182e4](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/b2182e46b3a1e9083afd61c802ff8198fc091bc2)), closes [#238](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/238)
+
+
+### Build System
+
+* keep minified and bundled files out of every lint rule ([146dba5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/146dba530a65549d0316b3e384eb6ff6bdf04acc)), closes [#175](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/175)
+* lint every .js, .mjs and .cjs file with ESLint's recommended rules, as errors ([d8c2774](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/d8c277470ecec68260b9d2c243bb5581b4d23f56)), closes [#175](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/175)
+
 ## [1.6.1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.0...v1.6.1) (2026-12-01)
 
 
