@@ -42,13 +42,38 @@ function occurrences(text, char) {
 }
 
 /**
- * A text on one line, for a script: a line break is a space, and a carriage return is
- * dropped. A line break would end a row of an INLINE table, or a comment (#250)
+ * A text on one line, for a script: a line break, \r\n, \n or \r alone, is a space. A
+ * line break would end a row of an INLINE table, or a comment (#250)
  * @param {string} text - The text
  * @returns {string} The text, on one line
  */
 export function oneLine(text) {
-  return text.replace(/\n/g, " ").replace(/\r/g, "");
+  return text.replace(/\r\n|\r|\n/g, " ");
+}
+
+/**
+ * The INLINE table's field names, each on one line as oneLine() puts it, and each of its
+ * own (#250). A name with a line break can then read as another field's name does, as
+ * Order⏎Date and Order Date do, and Qlik refuses a table with a name twice. So a name
+ * oneLine() changes gets _2, _3 and so on after it, as Avro's names do, when it is
+ * taken. A name it leaves as it is keeps it, whatever comes before it.
+ * @param {Array<string>} columns - The columns' names
+ * @returns {Array<string>} Each column's name in the INLINE table, in the same order
+ */
+export function inlineFieldNames(columns) {
+  const taken = new Set(columns.filter((name) => oneLine(name) === name));
+  return columns.map((name) => {
+    const base = oneLine(name);
+    if (base === name) {
+      return name;
+    }
+    let candidate = base;
+    for (let n = 2; taken.has(candidate); n++) {
+      candidate = `${base}_${n}`;
+    }
+    taken.add(candidate);
+    return candidate;
+  });
 }
 
 /**
@@ -69,6 +94,22 @@ export function inlineField(text, char) {
   const first = field.trimStart()[0];
   const quoted = first === '"' || first === "'" || field.includes(char);
   return quoted ? `"${field.replace(/"/g, '""')}"` : field;
+}
+
+/**
+ * A line of the INLINE table: its fields, as inlineField() writes them, joined with the
+ * delimiter. Qlik takes the blanks at the start of a line away, and a tab with them: a
+ * reload on Qlik Sense showed a row whose first field was empty, with the tab delimiter,
+ * load one column to the left (#250). So a first field that is empty or blank is put in
+ * double quotes, and the line never starts with the delimiter
+ * @param {Array<string|number>} fields - The line's fields
+ * @param {string} char - The delimiter
+ * @returns {string} The line
+ */
+export function inlineLine(fields, char) {
+  const [first, ...rest] = fields;
+  const lead = typeof first === "string" && first.trim() === "" ? `"${first}"` : first;
+  return [lead, ...rest].join(char);
 }
 
 /**
@@ -189,13 +230,19 @@ export async function exportToQlikInline(
     lines.push("DataTable:");
     lines.push("LOAD * INLINE [");
 
-    // Add column headers (with chosen delimiter), each on one line as a value is (#250)
-    lines.push(columns.map((col) => inlineField(col, delimiterConfig.char)).join(delimiterConfig.char));
+    // Add column headers (with chosen delimiter), each on one line as a value is, and
+    // each of its own (#250)
+    lines.push(
+      inlineLine(
+        inlineFieldNames(columns).map((name) => inlineField(name, delimiterConfig.char)),
+        delimiterConfig.char
+      )
+    );
 
-    // A row's line, with the chosen delimiter
+    // A row's line, with the chosen delimiter, a first field with no value in quotes (#250)
     const rowLine = (row) =>
-      columns
-        .map((col) => {
+      inlineLine(
+        columns.map((col) => {
           const value = row[col];
 
           // Handle different value types
@@ -210,8 +257,9 @@ export async function exportToQlikInline(
           } else {
             return String(value);
           }
-        })
-        .join(delimiterConfig.char);
+        }),
+        delimiterConfig.char
+      );
 
     // The script so far, then its rows a chunk at a time, a line apart as they are
     await writeFileAtomically(filePath, async (file) => {

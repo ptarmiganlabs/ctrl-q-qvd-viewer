@@ -185,7 +185,7 @@ suite("Profiler Test Suite", () => {
       ]);
     });
 
-    test("A line break in a field or file name is a space, so a comment stays one line and the script stays whole", () => {
+    test("A line break in a field or file name is a space in a comment, and Chr() in the Field column, so the script stays whole", () => {
       const script = qvdProfiler.generateQvsScript(
         [field("Order\r\nDate", [{ value: "2024", count: 3, percentage: "100.00" }])],
         "sales\nQ1.qvd",
@@ -198,14 +198,16 @@ suite("Profiler Test Suite", () => {
       // Every line is a comment, a blank line, or one of the statements
       assert.deepStrictEqual(statements(script), [
         "Distribution:",
-        `${LOAD} 'Order Date' AS Field INLINE [`,
+        // The Field column holds the QVD's name, line breaks and all
+        `${LOAD} 'Order' & Chr(13) & Chr(10) & 'Date' AS Field INLINE [`,
         "Value|Count|Percentage|NullOrEmpty",
         "2024|3|100.00|0",
         "] (Delimiter is '|');",
       ]);
     });
 
-    test("A value starting with a quote, after blanks or not, is quoted, so Qlik keeps it whole", () => {
+    // Qlik still takes a value's blanks at either end away, quoted or not: #253
+    test("A value starting with a quote, after blanks or not, is quoted, so Qlik keeps its quotes and the fields after it", () => {
       const values = ["'abc'", " 'abc' ", "'s-Hertogenbosch", "it's", "''", ' "x" ', "a'"];
       const script = qvdProfiler.generateQvsScript(
         [field("v", values.map((value) => ({ value, count: 1, percentage: "14.29" })))],
@@ -223,6 +225,16 @@ suite("Profiler Test Suite", () => {
         `" ""x"" ";1;14.29;0`,
         "a';1;14.29;0",
       ]);
+    });
+
+    test("A value of blanks only is quoted, so its line doesn't start with blanks and a tab Qlik would take away", () => {
+      const script = qvdProfiler.generateQvsScript(
+        [field("v", [{ value: "  ", count: 1, percentage: "50.00" }, { value: "a", count: 1, percentage: "50.00" }])],
+        "test.qvd",
+        { delimiter: "tab" }
+      );
+
+      assert.deepStrictEqual(statements(script).slice(3, -1), ['"  "\t1\t50.00\t0', "a\t1\t50.00\t0"]);
     });
 
     test("The rows with no value are a row of their own, marked, with no value, kept whatever the row limit", () => {
@@ -246,13 +258,20 @@ suite("Profiler Test Suite", () => {
         "Value,Count,Percentage,NullOrEmpty",
         "a,4,40.00,0",
         "(NULL/Empty),3,30.00,0",
-        ",2,20.00,1",
+        // Its Value is written, and made null by the LOAD, so the line doesn't start with
+        // the delimiter
+        "(NULL/Empty),2,20.00,1",
         "] (Delimiter is ',');",
       ]);
       assert.ok(lines.includes("// Null or empty rows: 2"), script);
       // The counts of values leave the no-value row out
       assert.ok(lines.includes("// WARNING: Distribution truncated to top 3 values"), script);
       assert.ok(lines.includes("// NOTE: Exporting top 2 values out of 3 total"), script);
+
+      // With a tab, which Qlik could take away with the blanks at the start of a line, too
+      const tabbed = qvdProfiler.generateQvsScript([field("v", distributions)], "test.qvd", { delimiter: "tab" });
+      assert.ok(tabbed.split("\n").includes("(NULL/Empty)\t2\t20.00\t1"), tabbed);
+      assert.ok(!tabbed.split("\n").some((line) => line.startsWith("\t")), tabbed);
     });
 
     test("Profiling marks its no-value row, so the script tells it from a value that reads the same", () => {
@@ -266,7 +285,7 @@ suite("Profiler Test Suite", () => {
       ]);
       // As the webview sends the results back to be exported
       const script = qvdProfiler.generateQvsScript(structuredClone(fields), "test.qvd", { delimiter: "comma" });
-      assert.deepStrictEqual(statements(script).slice(3, -1), ["x,3,42.86,0", "(NULL/Empty),2,28.57,0", ",2,28.57,1"]);
+      assert.deepStrictEqual(statements(script).slice(3, -1), ["x,3,42.86,0", "(NULL/Empty),2,28.57,0", "(NULL/Empty),2,28.57,1"]);
     });
   });
 });

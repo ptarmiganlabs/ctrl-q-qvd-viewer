@@ -672,10 +672,11 @@ export function setupMessageHandler(
             markdownContent += `| Value | Count | Percentage |\n`;
             markdownContent += `|-------|-------|------------|\n`;
 
+            // The rows with no value are in italics, apart from a value that reads the
+            // same (#250)
             fieldResult.distributions.forEach((dist) => {
-              markdownContent += `| ${markdownText(
-                dist.value
-              )} | ${dist.count.toLocaleString()} | ${dist.percentage}% |\n`;
+              const value = markdownText(dist.value);
+              markdownContent += `| ${dist.nullOrEmpty ? `*${value}*` : value} | ${dist.count.toLocaleString()} | ${dist.percentage}% |\n`;
             });
 
             // Create a new untitled document with markdown content

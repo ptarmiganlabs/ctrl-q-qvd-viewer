@@ -759,13 +759,19 @@ suite("Page Escaping Test Suite", () => {
     }
 
     // Its script reads the result as the profiler gave it, and shows the values in a
-    // table whose cells are Tabulator's plaintext, which escapes them
+    // table whose cells are text nodes, the rows with no value in italics (#250), so that
+    // no value is read as markup
     const page = fakePage();
     page.load(html);
     assert.deepStrictEqual(page.read("fieldResult"), JSON.parse(JSON.stringify(fieldResult)));
     const table = page.tables.find((built) => built.selector === "#profiling-table");
     const value = [...table.options.columns].find((column) => column.field === "value");
-    assert.strictEqual(value.formatter, undefined);
+    const cell = (data) => ({ getValue: () => data.value, getData: () => data });
+    assert.deepStrictEqual(value.formatter(cell({ value: "<b>crafted</b>" })), { nodeType: 3, data: "<b>crafted</b>" });
+    const noValue = value.formatter(cell({ value: "(NULL/Empty)", nullOrEmpty: true }));
+    assert.strictEqual(noValue.tagName, "EM");
+    assert.deepStrictEqual(noValue.children, [{ nodeType: 3, data: "(NULL/Empty)" }]);
+    assert.strictEqual(noValue.innerHTML, "");
   });
 
   test("The visual-analysis panel writes each card with html, and none shows markup as text", () => {

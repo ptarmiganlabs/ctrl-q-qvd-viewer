@@ -25,7 +25,7 @@ import {
 import { chunkRowsFor, openColumnScanner, shownValue } from "./columnScan.mjs";
 import { budgetFor, fileVersion, headerOf } from "./qvdReader.mjs";
 import { describeViewRefusal, memoryLeftOutsideHeap, tryBookHeap } from "./memoryGuard.mjs";
-import { inlineField, oneLine } from "./exporters/qlikInlineExporter.mjs";
+import { inlineField, inlineLine, oneLine } from "./exporters/qlikInlineExporter.mjs";
 
 /**
  * New values a profiling chunk decodes at most. qvdjs decodes a chunk's values in
@@ -318,6 +318,22 @@ function qlikString(text) {
 }
 
 /**
+ * A text as a Qlik string expression on one line, line breaks kept: each \r and \n is
+ * Chr(13) or Chr(10), joined to the literals around it with &. A line break in a
+ * literal would put the script on two lines, and a space for it would make a field name
+ * one the QVD doesn't have (#250)
+ * @param {string} text - The text
+ * @returns {string} The expression
+ */
+function qlikText(text) {
+  const parts = String(text)
+    .split(/([\r\n])/)
+    .filter((part) => part !== "")
+    .map((part) => (part === "\r" ? "Chr(13)" : part === "\n" ? "Chr(10)" : qlikString(part)));
+  return parts.length > 0 ? parts.join(" & ") : qlikString("");
+}
+
+/**
  * Get delimiter configuration for QVS export
  * @param {string} delimiterChoice - User's delimiter choice
  * @returns {Object} Delimiter object with char and escapeChar
@@ -346,8 +362,8 @@ export function generateQvsScript(profilingResults, qvdFileName, options = {}) {
   // Every field's values go into one table, with the field's name in a column of its own
   // (#160). A table of each field's own, all with the same fields, would be added to the
   // first by Qlik, and which field a row came from would be lost.
-  // A name is written on one line, in a comment as in a string, as a line break would end
-  // the comment (#250)
+  // A name is written on one line in a comment, as a line break would end the comment,
+  // and with its line breaks as Chr() in the Field column, so that it is the QVD's (#250)
   const { delimiter = 'tab', maxRows = 0 } = options;
   const delimiterConfig = getDelimiterConfig(delimiter);
   const d = delimiterConfig.char;
@@ -365,7 +381,9 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
     const { fieldName, totalRows, uniqueValues, distributions, truncated } = fieldResult;
     // The rows with no value aren't a value: they are a row of their own, marked by
     // NullOrEmpty, with no Value, so that they count as no value of the field (#250).
-    // They are kept whatever the row limit
+    // They are kept whatever the row limit. The row's Value is written, and the LOAD
+    // makes it null, so that no line starts with the delimiter: Qlik takes the blanks at
+    // the start of a line away, and could take a tab away with them
     const values = distributions.filter((dist) => !dist.nullOrEmpty);
     const noValue = distributions.find((dist) => dist.nullOrEmpty);
 
@@ -392,16 +410,18 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
     script += first ? `Distribution:\n` : `Concatenate (Distribution)\n`;
     script +=
       `LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty, ` +
-      `${qlikString(oneLine(fieldName))} AS Field INLINE [\n`;
+      `${qlikText(fieldName)} AS Field INLINE [\n`;
     first = false;
     script += `Value${d}Count${d}Percentage${d}NullOrEmpty\n`;
 
+    // A value of blanks only is quoted by inlineLine(), as the line would start with them
     for (const dist of exportValues) {
       const escapedValue = escapeQvsValue(dist.value, d);
-      script += `${escapedValue}${d}${dist.count}${d}${dist.percentage}${d}0\n`;
+      script += `${inlineLine([escapedValue, dist.count, dist.percentage, 0], d)}\n`;
     }
     if (noValue) {
-      script += `${d}${noValue.count}${d}${noValue.percentage}${d}1\n`;
+      const escapedValue = escapeQvsValue(noValue.value, d);
+      script += `${inlineLine([escapedValue, noValue.count, noValue.percentage, 1], d)}\n`;
     }
 
     script += `] (Delimiter is '${delimiterConfig.escapeChar}');\n\n`;
