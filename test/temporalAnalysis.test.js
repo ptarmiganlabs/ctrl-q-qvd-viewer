@@ -340,16 +340,18 @@ suite("Temporal Analysis Test Suite", () => {
 
       assert.strictEqual(analysis.isDate, true);
       assert.strictEqual(analysis.gaps.hasGaps, true);
-      assert.ok(analysis.gaps.gapCount > 0);
-      assert.ok(analysis.gaps.largestGap !== null);
-      assert.ok(analysis.gaps.largestGap.days >= 8);
+      assert.strictEqual(analysis.gaps.gapCount, 1);
+      // 3 to 9 January, counted in the field's cadence: see temporalCadence.test.js (#169)
+      assert.strictEqual(analysis.gaps.largestGap.missing, 7);
+      assert.strictEqual(analysis.gaps.largestGap.description, "7 missing days");
     });
 
     test("Calculate coverage metric", () => {
       const data = [
         { date: "2024-01-01" },
-        { date: "2024-01-03" }, // Missing day 2
-        { date: "2024-01-05" }, // Missing day 4
+        { date: "2024-01-02" },
+        { date: "2024-01-04" }, // Missing day 3
+        { date: "2024-01-05" },
       ];
 
       const analysis = qvdTemporalAnalysis.calculateTemporalAnalysis(
@@ -358,9 +360,10 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      // Coverage should be less than 100% due to missing dates
-      assert.ok(analysis.gaps.coverage < 100);
-      assert.ok(analysis.gaps.coverage > 0);
+      // Four days of the five from the first to the last
+      assert.strictEqual(analysis.gaps.coverage, 80);
+      assert.strictEqual(analysis.gaps.presentPeriods, 4);
+      assert.strictEqual(analysis.gaps.expectedPeriods, 5);
     });
 
     test("Handle single date (no gaps possible)", () => {
@@ -372,7 +375,9 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.strictEqual(analysis.gaps.hasGaps, false);
+      // Too few dates to tell a cadence, so no gaps are counted (#169)
+      assert.strictEqual(analysis.cadence.reason, "few_dates");
+      assert.strictEqual(analysis.gaps, null);
     });
   });
 
@@ -583,6 +588,7 @@ suite("Temporal Analysis Test Suite", () => {
         { date: "2024-01-01" },
         { date: "2024-02-01" },
         { date: "2024-03-01" },
+        { date: "2024-04-01" },
       ];
 
       const analysis = qvdTemporalAnalysis.calculateTemporalAnalysis(
@@ -593,6 +599,7 @@ suite("Temporal Analysis Test Suite", () => {
       assert.strictEqual(analysis.isDate, true);
       assert.ok(analysis.range);
       assert.ok(analysis.distribution);
+      assert.strictEqual(analysis.cadence.unit, "month");
       assert.ok(analysis.gaps);
       assert.ok(analysis.trends);
       assert.ok(analysis.quality);

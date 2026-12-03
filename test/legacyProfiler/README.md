@@ -28,3 +28,15 @@ applies to these modules' results before they are compared:
 - #250: the distribution's "(NULL/Empty)" entry, the count of rows with no value, is
   marked `nullOrEmpty: true`, so that the profiling script can tell it from a value that
   reads the same. `markedNoValueRow()` adds the mark.
+- #169: a date field's dates come in a calendar unit, its cadence (day, the days of
+  the week it uses, week, month, quarter or year), inferred from its distinct calendar
+  days, with dates far from the rest, such as 9999-12-31, left out and listed. Gaps are
+  runs of periods of the cadence with no date, and none are counted without a cadence;
+  trends count rows per calendar period, empty periods included, and leave out a first
+  or last period the dates may not fill. The frozen gaps and trends assume daily data,
+  so `calendarCadence()` gives a date field the cadence, dates left out, gaps and trends
+  that `src/temporal/` gives for the distinct dates the frozen reference reads from all
+  of the field's rows, with each one's rows. The test still fails if profiling a file
+  in chunks hands `src/temporal/` other dates or counts; `test/temporalCadence.test.js`
+  checks `src/temporal/` itself. It also describes the span in calendar months, by
+  `src/temporal/` too, and puts the quarters in time order, by year and then quarter.

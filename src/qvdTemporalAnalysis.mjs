@@ -7,7 +7,9 @@
  */
 
 import { calculateDateRange } from "./temporal/dateRange.mjs";
+import { calendarDays, inferCadence, unitOf } from "./temporal/cadence.mjs";
 import { detectDateGaps } from "./temporal/gapDetection.mjs";
+import { leaveOutFarDates } from "./temporal/outliers.mjs";
 import { analyzeTimeSeries } from "./temporal/trendAnalysis.mjs";
 import { summarizeRows } from "./fieldSummary.mjs";
 
@@ -55,11 +57,9 @@ export function temporalFrom(dates) {
     // Temporal distribution, by year, month, day of week and quarter
     distribution,
 
-    // Gap detection
-    gaps: detectDateGaps(times, validCount),
-
-    // Trend analysis
-    trends: analyzeTimeSeries(times, rows, validCount),
+    // The calendar unit the dates come in, the periods of it with no date, and the
+    // trend of the rows per calendar period, the dates far from the rest left out
+    ...cadenceAnalysis(times, rows, timestamps),
 
     // Data quality
     quality: {
@@ -69,6 +69,29 @@ export function temporalFrom(dates) {
       totalRows,
       validPercentage: (validCount / totalRows) * 100,
     },
+  };
+}
+
+/**
+ * A field's cadence, gaps and trend, from its distinct dates (#169)
+ * The dates far from the rest, such as 9999-12-31, are left out of them, and listed
+ * @param {ArrayLike<number>} times - Each distinct date's wall clock, as milliseconds
+ *   since 1970 in UTC, in ascending order
+ * @param {ArrayLike<number>} rows - How many rows hold each
+ * @param {boolean} timestamps - Whether they are timestamps rather than dates
+ * @returns {{cadence: object, outliers: object|null, gaps: object|null, trends: object}} The
+ *   cadence, the dates left out (null for none), the gaps in the cadence (null without
+ *   one) and the trend
+ */
+export function cadenceAnalysis(times, rows, timestamps) {
+  const { rest, outliers } = leaveOutFarDates(calendarDays(times, rows));
+  const cadence = inferCadence(rest.days);
+  const unit = unitOf(cadence);
+  return {
+    cadence,
+    outliers,
+    gaps: unit === null ? null : detectDateGaps(rest, unit),
+    trends: analyzeTimeSeries(rest, unit, timestamps),
   };
 }
 

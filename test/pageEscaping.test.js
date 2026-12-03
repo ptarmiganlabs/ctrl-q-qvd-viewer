@@ -88,6 +88,8 @@ const PARTS = [
   "SSN/ID Numbers",
   "URLs",
   "Date Strings",
+  // A date field's cadence (#169)
+  "Cadence",
   "Sample Phone Numbers:",
   "Sample URLs:",
   `Showing top ${BRANCHED_LIMIT} unique values`,
