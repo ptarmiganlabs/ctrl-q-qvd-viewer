@@ -1703,6 +1703,84 @@ suite("Exporter Test Suite", () => {
     );
   });
 
+  test("Qlik inline export - a line break in a name is a space, so the header stays one row, and each name stays its own (#250)", async () => {
+    const rows = [
+      {
+        "Order\nDate": "2024-01-02",
+        "Ship\r\nDate": "2024-01-05",
+        "Due\rDate": "2024-01-09",
+        // The name Order⏎Date would have, so that one gets _2
+        "Order Date": "x",
+        note: "two\nlines",
+      },
+    ];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "comma"),
+      rows,
+      "line-breaks.qvs"
+    );
+
+    assert.ok(
+      text.endsWith(
+        [
+          "LOAD * INLINE [",
+          "Order Date_2,Ship Date,Due Date,Order Date,note",
+          "2024-01-02,2024-01-05,2024-01-09,x,two lines",
+          "] (Delimiter is ',');",
+        ].join("\n")
+      ),
+      text
+    );
+  });
+
+  // Qlik still takes a value's blanks at either end away, quoted or not: #253
+  test("Qlik inline export - a value or name starting with a single quote is quoted, so Qlik keeps its quotes and the fields after it (#250)", async () => {
+    const rows = [
+      { "'id'": "'abc'", plain: " 'abc' " },
+      { "'id'": "'s-Hertogenbosch", plain: "it's" },
+    ];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "pipe"),
+      rows,
+      "single-quotes.qvs"
+    );
+
+    assert.ok(
+      text.endsWith(
+        [
+          "LOAD * INLINE [",
+          `"'id'"|plain`,
+          `"'abc'"|" 'abc' "`,
+          // A leading quote that isn't also the last character would still run on into it's
+          `"'s-Hertogenbosch"|it's`,
+          "] (Delimiter is '|');",
+        ].join("\n")
+      ),
+      text
+    );
+  });
+
+  test("Qlik inline export - a first field with no value is quoted, so a row never starts with a tab Qlik would take away (#250)", async () => {
+    const rows = [
+      { a: null, b: "x" },
+      { a: "", b: "y" },
+      { a: "  ", b: "z" },
+      { a: "v", b: "" },
+    ];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "tab"),
+      rows,
+      "first-field.qvs"
+    );
+
+    assert.ok(
+      text.endsWith(
+        ["LOAD * INLINE [", "a\tb", '""\tx', '""\ty', '"  "\tz', "v\t", "] (Delimiter is '\\t');"].join("\n")
+      ),
+      text
+    );
+  });
+
   test("SQLite export - rows can be read back", async () => {
     const rows = makeRows(1000);
     const filePath = path.join(outputDir, "rows.db");

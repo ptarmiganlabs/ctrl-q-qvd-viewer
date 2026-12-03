@@ -103,6 +103,24 @@ async function readAll(file) {
 }
 
 /**
+ * A field's frozen results, with the row of null and empty values in its distribution
+ * marked as no value (#250): the frozen profiler adds it as the last entry, when there
+ * are any
+ * @param {object} field - The field's frozen results
+ * @returns {object} The results, with that row marked
+ */
+function markedNoValueRow(field) {
+  if (field.nullCount === 0) {
+    return field;
+  }
+  const distributions = [...field.distributions];
+  const last = distributions.at(-1);
+  assert.strictEqual(last.value, "(NULL/Empty)");
+  distributions[distributions.length - 1] = { ...last, nullOrEmpty: true };
+  return { ...field, distributions };
+}
+
+/**
  * A field's reference result with #238 made: a field of one value is constant, not
  * "Highly Skewed". It has no skew warning, gets back the 5 points that warning cost,
  * and isn't yellow for it.
@@ -330,8 +348,10 @@ function referenceProfile(data, fieldNames, qvd) {
   return {
     ...result,
     fields: result.fields.map((field) =>
-      constantNotSkewed(
-        oneKindWithDates(field, data, { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] })
+      markedNoValueRow(
+        constantNotSkewed(
+          oneKindWithDates(field, data, { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] })
+        )
       )
     ),
   };

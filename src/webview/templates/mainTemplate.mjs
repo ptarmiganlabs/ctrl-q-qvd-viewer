@@ -1475,6 +1475,22 @@ export function getHtmlForWebview(header, webview, context) {
         }
 
         /**
+         * A distribution's value in a table cell, as text, in italics for the rows with no
+         * value, apart from a value that reads the same (#250)
+         * @param {object} cell - Tabulator's cell
+         * @returns {Node} The cell's content
+         */
+        function distributionValue(cell) {
+            const text = document.createTextNode(String(cell.getValue() ?? ''));
+            if (!cell.getData().nullOrEmpty) {
+                return text;
+            }
+            const em = document.createElement('em');
+            em.appendChild(text);
+            return em;
+        }
+
+        /**
          * A date of the temporal analysis, as its wall clock: a date is held in its UTC
          * fields, whatever the time zone (#158)
          * @param {string|number|Date|null} date - The date
@@ -3098,8 +3114,9 @@ export function getHtmlForWebview(header, webview, context) {
                             datasets: [{
                                 label: 'Count',
                                 data: chartData.map(d => d.count),
-                                backgroundColor: 'rgba(54, 162, 235, 0.6)',
-                                borderColor: 'rgba(54, 162, 235, 1)',
+                                // The rows with no value are grey, apart from a value that reads the same (#250)
+                                backgroundColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 0.6)' : 'rgba(54, 162, 235, 0.6)'),
+                                borderColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 1)' : 'rgba(54, 162, 235, 1)'),
                                 borderWidth: 1
                             }]
                         },
@@ -3154,7 +3171,8 @@ export function getHtmlForWebview(header, webview, context) {
                     profilingTable = new Tabulator(\`#profiling-table-\${index}\`, {
                         data: fieldResult.distributions,
                         columns: [
-                            { title: 'Value', field: 'value', headerSort: true, widthGrow: 2 },
+                            { title: 'Value', field: 'value', headerSort: true, widthGrow: 2,
+                              formatter: distributionValue },
                             { title: 'Count', field: 'count', headerSort: true, widthGrow: 1 },
                             { title: 'Percentage', field: 'percentage', headerSort: true, widthGrow: 1, 
                               formatter: (cell) => cell.getValue() + '%' }
