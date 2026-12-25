@@ -4,6 +4,13 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.2...v1.6.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **profiling:** count gaps and trends in the calendar unit a date field's dates come in ([283f1d3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/283f1d3ecb5a45719bbb1e2fe7446c3fe8165d14)), closes [#169](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/169)
+
 ## [1.6.2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.1...v1.6.2) (2026-12-03)
 
 
