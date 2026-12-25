@@ -18,6 +18,7 @@ let qvdDates;
 let dateDetection;
 let temporalAnalysis;
 let dateRange;
+let stringFeatures;
 let profiler;
 let fieldSummary;
 let columnScan;
@@ -389,6 +390,53 @@ function calendarCadence(field, data, { raw, tags = [] } = {}) {
 }
 
 /**
+ * A field's reference result with #170 made: ID numbers, phone numbers and URLs are read
+ * by country, date and check digit, and by what the rest of the field is; prefixes and
+ * suffixes are the longest that values share; and letters are letters in every script.
+ * A text field's prefixes, suffixes and those three formats are what src/stringFeatures.mjs
+ * gives for the distinct texts of the frozen reference's own rows, with each one's rows:
+ * the identity test still fails if profiling a file in chunks hands it other texts, counts
+ * or samples. test/stringFormats.test.js checks it on its own, against results written
+ * out. Characters and case are its too, but only in a field that holds a character outside
+ * ASCII: in any other they are still the frozen modules'. So are lengths, e-mail addresses
+ * and date strings, in every field.
+ * @param {object} field - The field's results, made as oneKindWithDates() makes them
+ * @param {Array<Object>} data - The rows, as the reader shows them
+ * @returns {object} The result profiling gives since #170
+ */
+function internationalStrings(field, data) {
+  const strings = field.stringAnalysis;
+  if (!strings?.isString) {
+    return field;
+  }
+  const texts = data
+    .map((row) => row[field.fieldName])
+    .filter((value) => value !== null && value !== undefined && value !== "")
+    .map(String);
+  const rowsOf = new Map();
+  for (const text of texts) {
+    rowsOf.set(text, (rowsOf.get(text) ?? 0) + 1);
+  }
+  const stats = new stringFeatures.StringStats();
+  const flags = new Map(Array.from(rowsOf, ([text, rows]) => [text, stats.add(text, rows)]));
+  for (const text of texts) {
+    stats.sample(flags.get(text), text.trim());
+  }
+  const { patterns, characterComposition, caseAnalysis, formatDetection } = stats.result(strings.nullCount);
+  const { phone, ssn, url } = formatDetection;
+  const ascii = !texts.some((text) => /[\u0080-\uFFFF]/.test(text));
+  return {
+    ...field,
+    stringAnalysis: {
+      ...strings,
+      patterns,
+      ...(ascii ? {} : { characterComposition, caseAnalysis }),
+      formatDetection: { ...strings.formatDetection, phone, ssn, url },
+    },
+  };
+}
+
+/**
  * The frozen profiler's results, with the changes made to profiling on purpose since
  * it was frozen: see test/legacyProfiler/README.md
  * @param {Array<Object>} data - The rows
@@ -403,7 +451,8 @@ function referenceProfile(data, fieldNames, qvd) {
     ...result,
     fields: result.fields.map((field) => {
       const fieldQvd = { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] };
-      return markedNoValueRow(constantNotSkewed(calendarCadence(oneKindWithDates(field, data, fieldQvd), data, fieldQvd)));
+      const oneKind = internationalStrings(oneKindWithDates(field, data, fieldQvd), data);
+      return markedNoValueRow(constantNotSkewed(calendarCadence(oneKind, data, fieldQvd)));
     }),
   };
 }
@@ -455,6 +504,7 @@ suite("Profiling Identity Test Suite", function () {
     dateDetection = await import("../src/temporal/dateDetection.mjs");
     temporalAnalysis = await import("../src/qvdTemporalAnalysis.mjs");
     dateRange = await import("../src/temporal/dateRange.mjs");
+    stringFeatures = await import("../src/stringFeatures.mjs");
     profiler = await import("../src/qvdProfiler.mjs");
     fieldSummary = await import("../src/fieldSummary.mjs");
     columnScan = await import("../src/columnScan.mjs");
@@ -683,11 +733,11 @@ suite("Profiling Identity Test Suite", function () {
     });
 
     test("Past PREFIXES_COUNTED distinct prefixes, the prefixes are estimates, and say so", async () => {
-      const { PREFIXES_COUNTED } = await import("../src/stringFeatures.mjs");
+      const { PREFIXES_COUNTED } = stringFeatures;
       const random = mulberry32(7);
-      // Each value has its own prefixes from 3 characters on
-      const values = Array.from({ length: Math.ceil(PREFIXES_COUNTED / 5) }, () =>
-        `Q${Math.floor(random() * 1e9).toString(36).padStart(9, "0")}`
+      // Nearly every value has its own prefixes from 7 characters on
+      const values = Array.from({ length: Math.ceil(PREFIXES_COUNTED / 3) }, () =>
+        `SE-${Math.floor(random() * 36 ** 10).toString(36).padStart(10, "0")}`
       );
       const data = values.map((v) => ({ v }));
 
@@ -696,7 +746,7 @@ suite("Profiling Identity Test Suite", function () {
       assert.strictEqual(strings.patterns.estimated, true);
       // The prefix every value shares is still found, with every row
       assert.deepStrictEqual(strings.patterns.prefixes[0], {
-        prefix: values[0].substring(0, 2),
+        prefix: "SE-",
         count: values.length,
         percentage: "100.0",
       });

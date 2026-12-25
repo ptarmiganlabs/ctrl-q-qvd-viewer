@@ -163,35 +163,35 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Mode_(statistics)",
   },
   stringCommonPrefixes: {
-    text: "The most frequently occurring starting character sequences. Useful for identifying naming conventions, categories, or data patterns.\n\nExample: 'PROD-' prefix might indicate production items.",
+    text: "The longest starts, of 2 to 10 characters, that different values share, and the rows that have them. A shorter one is listed too when its rows are split between longer ones. At least 1 row in 50 has each, and it is at most half the length of most of its values.\n\nExample: 'PROD-' prefix might indicate production items.",
     link: "https://en.wikipedia.org/wiki/Substring",
   },
   stringCommonSuffixes: {
-    text: "The most frequently occurring ending character sequences. Helpful for identifying file extensions, units, or classification patterns.\n\nExample: '.com' suffix indicates website domains.",
+    text: "The longest endings, of 2 to 10 characters, that different values share, and the rows that have them. A shorter one is listed too when its rows are split between longer ones. At least 1 row in 50 has each, and it is at most half the length of most of its values.\n\nExample: '.com' suffix indicates website domains.",
     link: "https://en.wikipedia.org/wiki/Substring",
   },
   stringAlphanumeric: {
-    text: "Percentage of strings containing only letters and numbers (A-Z, a-z, 0-9). High percentages indicate clean, standardized data without special characters.",
+    text: "Percentage of all characters in the field that are letters or digits, in any script. High percentages indicate clean, standardized data without special characters.",
     link: "https://en.wikipedia.org/wiki/Alphanumeric",
   },
   stringAlphabetic: {
-    text: "Percentage of strings containing only letters (A-Z, a-z). Useful for validating name fields or text-only data.",
+    text: "Percentage of all characters in the field that are letters, in any script: å, é and 東 as well as A-Z. Useful for validating name fields or text-only data.",
     link: "https://en.wikipedia.org/wiki/Alphabetic",
   },
   stringNumeric: {
-    text: "Percentage of strings containing only numeric digits (0-9). May indicate numeric data stored as text, which could be converted for better analysis.",
+    text: "Percentage of all characters in the field that are digits. High values may indicate numeric data stored as text, which could be converted for better analysis.",
     link: "https://en.wikipedia.org/wiki/Numerical_digit",
   },
   stringSpecialChars: {
-    text: "Percentage of strings containing special characters (!@#$%^&*()_+-=[]{}|;:',.<>?/\\). High values may indicate formatting codes, HTML, or data quality issues.",
+    text: "Percentage of all characters in the field that are neither letters, digits nor whitespace: punctuation, symbols and emoji. High values may indicate formatting codes, HTML, or data quality issues.",
     link: "https://en.wikipedia.org/wiki/Special_characters",
   },
   stringWhitespace: {
-    text: "Percentage of strings containing whitespace characters (spaces, tabs, newlines). Helps identify multi-word fields or potential formatting issues.",
+    text: "Percentage of all characters in the field that are whitespace (spaces, tabs, newlines). Helps identify multi-word fields or potential formatting issues.",
     link: "https://en.wikipedia.org/wiki/Whitespace_character",
   },
   stringNonAscii: {
-    text: "Percentage of strings containing non-ASCII characters (accented letters, emoji, international characters). Important for internationalization and encoding considerations.",
+    text: "Percentage of all characters in the field that are outside ASCII: accented letters, other scripts, emoji. They are counted as letters, digits or special characters too. Important for internationalization and encoding considerations.",
     link: "https://en.wikipedia.org/wiki/ASCII",
   },
   stringLeadingWhitespace: {
@@ -223,15 +223,31 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Email_address",
   },
   stringPhoneFormat: {
-    text: "Count and percentage of strings matching phone number patterns (various formats). Important for contact data validation and PII identification.",
+    text: "Count and percentage of rows that are phone numbers: with a country code (+46 70 174 06 05), or as a country writes its own (070-174 06 05, 555-123-4567). Digits alone count only when nine in ten of the field's look like phone numbers. Important for contact data validation and PII identification.",
     link: "https://en.wikipedia.org/wiki/Telephone_number",
   },
   stringSsnFormat: {
-    text: "Count and percentage of strings matching Social Security Number or similar ID patterns. Critical for identifying sensitive PII that may need protection.",
+    text: "Count and percentage of rows that are personal ID numbers of the Nordic countries, the US, UK, Germany, France, the Netherlands or Belgium. A date in one must exist. Digits alone count only when nine in ten of the field's values of that length are valid. Critical for identifying sensitive PII that may need protection.",
     link: "https://en.wikipedia.org/wiki/Social_Security_number",
   },
+  stringPhoneCountries: {
+    text: "Rows of phone numbers by country, from the country code or the way the number is written. National is a number that starts with 0 and has no country code, as several countries write them the same way. Other is a country code of another country.",
+    link: "https://en.wikipedia.org/wiki/List_of_country_calling_codes",
+  },
+  stringIdCountries: {
+    text: "Rows of ID numbers by country. Swedish and Danish numbers have the same form, and are told apart by their dates, their check digits and the rest of the field. SE or DK means that none of those tell.",
+    link: "https://en.wikipedia.org/wiki/National_identification_number",
+  },
+  stringIdCheckDigits: {
+    text: "Rows of ID numbers whose check digit is valid, and those whose isn't, for the kinds that have one. A few that aren't may be typing errors, and some genuine Danish and new Icelandic numbers don't follow the check. Many suggest made-up numbers.",
+    link: "https://en.wikipedia.org/wiki/Check_digit",
+  },
+  stringUnconfirmedIds: {
+    text: "Rows that look like ID numbers, with a date that exists, but aren't counted as such: the field has at least 10 of the form, and fewer than half of them have a valid check digit. Often order numbers that start with a date. Made-up ID numbers in test data look the same.",
+    link: "https://en.wikipedia.org/wiki/Check_digit",
+  },
   stringUrlFormat: {
-    text: "Count and percentage of strings matching URL patterns (http://, https://, www.). Useful for identifying web links and validating URL fields.",
+    text: "Count and percentage of rows that are URLs: they start with http://, https:// or www., or are a site's name with a common ending, such as example.com. A name that ends like a site's, such as art.no, counts too. Useful for identifying web links and validating URL fields.",
     link: "https://en.wikipedia.org/wiki/URL",
   },
   stringDateFormat: {

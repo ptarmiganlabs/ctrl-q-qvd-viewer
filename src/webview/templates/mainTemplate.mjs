@@ -2773,6 +2773,7 @@ export function getHtmlForWebview(header, webview, context) {
                             strAnalysis.formatDetection.email.count > 0 ||
                             strAnalysis.formatDetection.phone.count > 0 ||
                             strAnalysis.formatDetection.ssn.count > 0 ||
+                            strAnalysis.formatDetection.ssn.unconfirmed ||
                             strAnalysis.formatDetection.url.count > 0 ||
                             strAnalysis.formatDetection.dateString.count > 0
                         ) ? html\`
@@ -2797,6 +2798,15 @@ export function getHtmlForWebview(header, webview, context) {
                                     <span class="stat-value">\${strAnalysis.formatDetection.phone.count} (\${strAnalysis.formatDetection.phone.percentage}%)</span>
                                 </div>
                                 \` : ''}
+                                \${strAnalysis.formatDetection.phone.count > 0 ? html\`
+                                <div class="stat-item">
+                                    <span class="stat-label">
+                                        Phone Countries
+                                        \${createHelpIcon('stringPhoneCountries')}
+                                    </span>
+                                    <span class="stat-value">\${Object.entries(strAnalysis.formatDetection.phone.countryBreakdown).map(([country, rows]) => country + ':\u00A0' + rows).join(', ')}</span>
+                                </div>
+                                \` : ''}
                                 \${strAnalysis.formatDetection.ssn.count > 0 ? html\`
                                 <div class="stat-item">
                                     <span class="stat-label">
@@ -2804,6 +2814,33 @@ export function getHtmlForWebview(header, webview, context) {
                                         \${createHelpIcon('stringSsnFormat')}
                                     </span>
                                     <span class="stat-value">\${strAnalysis.formatDetection.ssn.count} (\${strAnalysis.formatDetection.ssn.percentage}%)</span>
+                                </div>
+                                \` : ''}
+                                \${strAnalysis.formatDetection.ssn.count > 0 ? html\`
+                                <div class="stat-item">
+                                    <span class="stat-label">
+                                        ID Countries
+                                        \${createHelpIcon('stringIdCountries')}
+                                    </span>
+                                    <span class="stat-value">\${Object.entries(strAnalysis.formatDetection.ssn.countryBreakdown).map(([country, rows]) => country + ':\u00A0' + rows).join(', ')}</span>
+                                </div>
+                                \` : ''}
+                                \${strAnalysis.formatDetection.ssn.checkDigits ? html\`
+                                <div class="stat-item">
+                                    <span class="stat-label">
+                                        ID Check Digits
+                                        \${createHelpIcon('stringIdCheckDigits')}
+                                    </span>
+                                    <span class="stat-value">\${strAnalysis.formatDetection.ssn.checkDigits.passing} valid, \${strAnalysis.formatDetection.ssn.checkDigits.failing} not</span>
+                                </div>
+                                \` : ''}
+                                \${strAnalysis.formatDetection.ssn.unconfirmed ? html\`
+                                <div class="stat-item">
+                                    <span class="stat-label">
+                                        Unconfirmed IDs
+                                        \${createHelpIcon('stringUnconfirmedIds')}
+                                    </span>
+                                    <span class="stat-value">\${strAnalysis.formatDetection.ssn.unconfirmed.count} (\${strAnalysis.formatDetection.ssn.unconfirmed.percentage}%)</span>
                                 </div>
                                 \` : ''}
                                 \${strAnalysis.formatDetection.url.count > 0 ? html\`

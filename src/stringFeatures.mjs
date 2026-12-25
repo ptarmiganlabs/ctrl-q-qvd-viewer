@@ -4,106 +4,103 @@
  * Each distinct value is taken once, the first time a row holds it, with how
  * many rows hold it, so that a field of millions of rows and few values costs
  * few values' work. Taking them in the order their first rows come in gives the
- * same counts, in the same order, as taking every row in turn: a length, prefix
- * or country is first counted where its first row is. The samples of each format
+ * same counts, in the same order, as taking every row in turn: a length or a
+ * prefix is first counted where its first row is. The samples of each format
  * are its first matching rows, repeats included, and are taken row by row.
+ *
+ * What an ID number, a phone number and a URL are is in stringFormats.mjs.
  */
 
+import { NumberFormats, isUrl } from "./stringFormats.mjs";
 import { textDateForm } from "./temporal/dateDetection.mjs";
 
-// A high surrogate followed by a low one: one code point outside the Basic Multilingual Plane
-const SURROGATE_PAIR = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+// A local part, @, and a domain with a dot that is neither its first nor its
+// last character. The domain's first character is any; then it runs up to its
+// first dot after that, so that there is one way to match and nothing to try again:
+// a field's values are whatever the QVD holds, and a pattern that backtracks can take
+// seconds, or hours, over one long value.
+const EMAIL_FORM = /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/;
 
 /**
- * Count a string's characters as Qlik's Len() does: by Unicode code point.
- * JavaScript's length counts UTF-16 code units, so it counts an emoji twice.
- * @param {string} value - String to measure
- * @returns {number} Number of code points
+ * What a value's flags say it is, as bits: the lowest 17 are the groups of ID and phone
+ * numbers in stringFormats.mjs, of which it is known only at the end whether they count
  */
-export function characterCount(value) {
-  const pairs = value.match(SURROGATE_PAIR);
-  return value.length - (pairs ? pairs.length : 0);
-}
-
-// Regex patterns for format detection. Each runs in time linear in the value's
-// length: a field's values are whatever the QVD holds, and a pattern that
-// backtracks can take seconds, or hours, over one long value.
-const PATTERNS = {
-  // A local part, @, and a domain with a dot that is neither its first nor its
-  // last character. The domain's first character is any; then it runs up to its
-  // first dot after that, so that there is one way to match and nothing to try again.
-  email: /^[^\s@]+@[^\s@][^\s@.]*\.[^\s@]+$/,
-  // An optional http(s)://, a host with a dot after its first character that is
-  // followed by two letters or dots, and then letters, digits, _, /, space, . and -.
-  // The host runs up to the first such dot: each other character is a digit, letter
-  // or -, or a dot that isn't followed by two letters or dots. It matches what
-  // /^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$/i did, whose
-  // nested * made it exponential: an address and 30 spaces took a minute.
-  url: /^(?:https?:\/\/)?[\da-z.-](?:[\da-z-]|\.(?![a-z.]{2}))*\.[a-z.]{2}[/\w .-]*$/i,
-
-  // Phone patterns for different countries
-  phone: {
-    US: /^(\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}$/,
-    UK: /^(\+44[-.\s]?)?(\d{4}[-.\s]?\d{6}|\d{5}[-.\s]?\d{5})$/,
-    DE: /^(\+49[-.\s]?\d{2,4}[-.\s]?\d{5,8}|0\d{2,4}[-.\s]?\d{5,8})$/,
-    FR: /^(\+33[-.\s]?\d{1}[-.\s]?\d{2}[-.\s]?\d{2}[-.\s]?\d{2}[-.\s]?\d{2}|0\d{1}[-.\s]?\d{2}[-.\s]?\d{2}[-.\s]?\d{2}[-.\s]?\d{2})$/,
-    NL: /^(\+31[-.\s]?\d{1,2}[-.\s]?\d{8}|0\d{1}[-.\s]?\d{8})$/,
-    BE: /^(\+32[-.\s]?\d{1,2}[-.\s]?\d{6,7}|0\d{1,2}[-.\s]?\d{6,7})$/,
-    SE: /^(\+46[-.\s]?\d{2,3}[-.\s]?\d{6,7}|0\d{2,3}[-.\s]?\d{6,7})$/,
-    DK: /^(\+45[-.\s]?)?\d{8}$/,
-    FI: /^(\+358[-.\s]?\d{1,2}[-.\s]?\d{6,8}|0\d{1,2}[-.\s]?\d{6,8})$/,
-    generic: /^\+\d{1,3}[-.\s]?\d{4,14}$/, // Generic country code format
-  },
-
-  // SSN patterns for different countries
-  ssn: {
-    US: /^\d{3}[-]?\d{2}[-]?\d{4}$/,
-    UK: /^[A-Z]{2}\d{6}[A-Z]$/,
-    DE: /^\d{2}\d{6}[A-Z]\d{3}$/,
-    FR: /^[12]\d{2}(0[1-9]|1[0-2])\d{2}\d{3}\d{3}\d{2}$/,
-    NL: /^\d{9}$/,
-    BE: /^\d{2}\.\d{2}\.\d{2}-\d{3}\.\d{2}$/,
-    SE: /^\d{6}[-]?\d{4}$/,
-    DK: /^\d{6}[-]?\d{4}$/,
-    FI: /^\d{6}[-+A]?\d{3}[0-9A-Z]$/,
-  },
-};
-
-const PHONE_PATTERNS = Object.entries(PATTERNS.phone);
-const SSN_PATTERNS = Object.entries(PATTERNS.ssn);
-
-/**
- * The formats whose samples are kept, as the bits of a value's flags, in the
- * order detectFormats() reports them
- */
-const FORMATS = ["email", "phone", "ssn", "url", "dateString"];
-const EMAIL = 1 << FORMATS.indexOf("email");
-const PHONE = 1 << FORMATS.indexOf("phone");
-const SSN = 1 << FORMATS.indexOf("ssn");
-const URL = 1 << FORMATS.indexOf("url");
-const DATE_STRING = 1 << FORMATS.indexOf("dateString");
-const ALL_FORMATS = (1 << FORMATS.length) - 1;
+const EMAIL = 1 << 17;
+const URL = 1 << 18;
+const DATE_STRING = 1 << 19;
+const FLAGS = 20;
 
 // Samples kept per format
 const SAMPLES = 5;
 
-// Which UTF-16 code units /\s/ matches, as this JavaScript engine's own regular
-// expressions say: a character's whitespace is looked up rather than tested. Made the
-// first time a text is analyzed, not when the extension starts
-let whitespace = null;
+/**
+ * What a character is counted as. A combining mark counts as the character it is
+ * written on, so that å is a letter however it is stored
+ */
+const OTHER = 0;
+const SPACE = 1;
+const DIGIT = 2;
+const LETTER = 3;
+const LOWER = 4;
+const UPPER = 5;
+const MARK = 6;
 
 /**
- * The whitespace table, made the first time it is asked for
- * @returns {Uint8Array} 1 for each code unit /\s/ matches, by code unit
+ * What a character is counted as, from its Unicode properties
+ * @param {string} character - The character
+ * @returns {number} OTHER, SPACE, DIGIT, LETTER, LOWER, UPPER or MARK
  */
-function whitespaceTable() {
-  if (!whitespace) {
-    whitespace = new Uint8Array(65536);
+function classOf(character) {
+  if (/^\p{L}/u.test(character)) {
+    // A letter of a script without case, as 東, is neither upper nor lower case
+    return /^[\p{Lu}\p{Lt}]/u.test(character) ? UPPER : /^\p{Ll}/u.test(character) ? LOWER : LETTER;
+  }
+  if (/^\p{Nd}/u.test(character)) {
+    return DIGIT;
+  }
+  if (/^\s/u.test(character)) {
+    return SPACE;
+  }
+  return /^\p{M}/u.test(character) ? MARK : OTHER;
+}
+
+// Each UTF-16 code unit's class, as this JavaScript engine's own regular expressions say
+// it: looked up rather than tested, as a text has many. Made the first time a text is
+// analyzed, not when the extension starts
+let classes = null;
+
+/**
+ * The class table, made the first time it is asked for
+ * @returns {Uint8Array} Each code unit's class; OTHER for half of a surrogate pair
+ */
+function classTable() {
+  if (!classes) {
+    classes = new Uint8Array(65536);
     for (let unit = 0; unit < 65536; unit++) {
-      whitespace[unit] = /\s/.test(String.fromCharCode(unit)) ? 1 : 0;
+      classes[unit] = classOf(String.fromCharCode(unit));
     }
   }
-  return whitespace;
+  return classes;
+}
+
+/**
+ * Whether a code unit is the first half of a surrogate pair, or a lone surrogate like one
+ * @param {number} unit - The code unit
+ * @returns {boolean} True if it is
+ */
+function isHighSurrogate(unit) {
+  return unit >= 0xd800 && unit <= 0xdbff;
+}
+
+/**
+ * Whether a text cut at a place would be cut inside a surrogate pair
+ * @param {string} text - The text
+ * @param {number} at - The place, from 1 to its length less 1
+ * @returns {boolean} True if it would
+ */
+function splitsPair(text, at) {
+  const next = text.charCodeAt(at);
+  return next >= 0xdc00 && next <= 0xdfff && isHighSurrogate(text.charCodeAt(at - 1));
 }
 
 /**
@@ -115,78 +112,174 @@ function whitespaceTable() {
 export const PREFIXES_COUNTED = 500000;
 export const PREFIXES_KEPT = 250000;
 
+// How long a prefix or suffix is, in characters
+const SHORTEST_AFFIX = 2;
+const LONGEST_AFFIX = 10;
+
+// Most prefixes, and suffixes, reported
+const AFFIXES_REPORTED = 10;
+
 /**
- * Add to a count of prefixes or suffixes, letting the least frequent go past PREFIXES_COUNTED
- * @param {Map<string, number>} counts - The counts, changed in place
- * @param {string} key - The prefix or suffix
- * @param {number} count - Rows to add
- * @returns {boolean} True if some were let go
+ * What is counted of a prefix or suffix
+ * @typedef {object} Affix
+ * @property {string} affix - The prefix or suffix
+ * @property {number} rows - Rows whose value starts, or ends, with it and has more
+ * @property {number} values - Their distinct values
+ * @property {number} long - Those of them at least twice as long as it
  */
-function addAffix(counts, key, count) {
-  counts.set(key, (counts.get(key) || 0) + count);
-  if (counts.size <= PREFIXES_COUNTED) {
-    return false;
+
+/**
+ * The counts of a field's prefixes, or suffixes, of which the least frequent are let go
+ * past PREFIXES_COUNTED. The numbers are in typed arrays, outside the heap: an object for
+ * each took a field of 750,000 distinct texts from 413 to 734 MiB of heap
+ */
+class AffixCounts {
+  // Each one's place in the arrays, from 0, in the order they were first seen
+  #places = new Map();
+  #rows = new Float64Array(1024);
+  #values = new Uint32Array(1024);
+  #long = new Uint32Array(1024);
+  // Whether some were let go, so that the counts are estimates
+  estimated = false;
+
+  /**
+   * Add to a prefix's or suffix's counts
+   * @param {string} affix - The prefix or suffix
+   * @param {number} rows - Rows to add
+   * @param {number} values - Distinct values to add, 1 or 0
+   * @param {number} long - 1 if that value is at least twice as long as the affix, else 0
+   */
+  add(affix, rows, values, long) {
+    let place = this.#places.get(affix);
+    if (place === undefined) {
+      place = this.#places.size;
+      this.#places.set(affix, place);
+      if (place === this.#rows.length) {
+        this.#grow();
+      }
+      this.#rows[place] = 0;
+      this.#values[place] = 0;
+      this.#long[place] = 0;
+    }
+    this.#rows[place] += rows;
+    this.#values[place] += values;
+    this.#long[place] += long;
+    if (this.#places.size > PREFIXES_COUNTED) {
+      this.#letGo();
+    }
   }
+
+  /**
+   * Those that enough values have, longest first and then as they were first seen
+   * @param {function(Affix): boolean} takes - Whether to take one
+   * @returns {Array<Affix>} Those taken
+   */
+  longestFirst(takes) {
+    const taken = [];
+    for (const [affix, place] of this.#places) {
+      const counted = { affix, rows: this.#rows[place], values: this.#values[place], long: this.#long[place] };
+      if (takes(counted)) {
+        taken.push(counted);
+      }
+    }
+    return taken.sort((a, b) => b.affix.length - a.affix.length);
+  }
+
+  #grow() {
+    const length = Math.min(this.#rows.length * 2, PREFIXES_COUNTED + 1);
+    const grown = (from, to) => {
+      to.set(from);
+      return to;
+    };
+    this.#rows = grown(this.#rows, new Float64Array(length));
+    this.#values = grown(this.#values, new Uint32Array(length));
+    this.#long = grown(this.#long, new Uint32Array(length));
+  }
+
   // The least frequent go, as few counts as let PREFIXES_KEPT stay: found from how
   // many have each count up to 64, which is where most of them are
-  const excess = counts.size - PREFIXES_KEPT;
-  const tally = new Float64Array(66);
-  for (const seen of counts.values()) {
-    tally[Math.min(seen, 65)]++;
+  #letGo() {
+    this.estimated = true;
+    const size = this.#places.size;
+    const rows = this.#rows.subarray(0, size);
+    const excess = size - PREFIXES_KEPT;
+    const tally = new Float64Array(66);
+    for (const seen of rows) {
+      tally[Math.min(seen, 65)]++;
+    }
+    let least = 0;
+    let going = 0;
+    while (least < 64 && going < excess) {
+      least++;
+      going += tally[least];
+    }
+    if (going >= excess) {
+      this.#keep((seen) => seen > least);
+      return;
+    }
+    // So many are that frequent that their counts are sorted
+    const kept = rows.slice().sort()[size - PREFIXES_KEPT];
+    this.#keep((seen) => seen >= kept);
+    // Where most share the count kept, those go too, or this would run on each new one
+    if (this.#places.size === size) {
+      this.#keep((seen) => seen > kept);
+    }
   }
-  let least = 0;
-  let going = 0;
-  while (least < 64 && going < excess) {
-    least++;
-    going += tally[least];
-  }
-  if (going >= excess) {
-    for (const [affix, seen] of counts) {
-      if (seen <= least) {
-        counts.delete(affix);
+
+  // Keep those with enough rows, closing the gaps: each moves to a lower place or stays
+  #keep(enough) {
+    let next = 0;
+    for (const [affix, place] of this.#places) {
+      if (!enough(this.#rows[place])) {
+        this.#places.delete(affix);
+        continue;
       }
-    }
-    return true;
-  }
-  // So many are that frequent that their counts are sorted
-  const sorted = Float64Array.from(counts.values()).sort();
-  const kept = sorted[sorted.length - PREFIXES_KEPT];
-  let gone = 0;
-  for (const [affix, seen] of counts) {
-    if (seen < kept) {
-      counts.delete(affix);
-      gone++;
-    }
-  }
-  // Where most share the count kept, those go too, or this would run on each new one
-  if (gone === 0) {
-    for (const [affix, seen] of counts) {
-      if (seen <= kept) {
-        counts.delete(affix);
+      if (next !== place) {
+        this.#rows[next] = this.#rows[place];
+        this.#values[next] = this.#values[place];
+        this.#long[next] = this.#long[place];
+        this.#places.set(affix, next);
       }
+      next++;
     }
   }
-  return true;
 }
 
 /**
- * The most frequent prefixes or suffixes seen at least twice, as detectPrefixes() and
- * detectSuffixes() report them
- * @param {Map<string, number>} counts - Each prefix's or suffix's rows
+ * The prefixes or suffixes a field's values share, as detectPrefixes() and
+ * detectSuffixes() report them: each a root of its own, not the first letters of one, nor
+ * one with a letter more
+ *
+ * One is listed when two distinct values and one row in 50 have it, and half of its
+ * values are at least twice as long, so that it isn't most of what they say. Of those that
+ * extend each other, the longest is listed, and a shorter one only when no longer one
+ * listed holds half of its rows: SE- where rows are split between SE-STH- and SE-GBG-. The
+ * longest that nine rows in ten share is always listed, as it is the field's own.
+ * @param {AffixCounts} counts - The counts of each
  * @param {string} key - "prefix" or "suffix"
  * @param {number} total - Rows with a value
  * @returns {Array<Object>} Up to 10, most frequent first
  */
 function commonAffixes(counts, key, total) {
-  return Array.from(counts.entries())
-    .filter(([, count]) => count >= 2)
-    .map(([affix, count]) => ({
+  const extendsAffix = key === "prefix" ? (longer, affix) => longer.startsWith(affix) : (longer, affix) => longer.endsWith(affix);
+  const candidates = counts.longestFirst(({ rows, values, long }) => values >= 2 && rows * 50 >= total && long * 2 >= values);
+  const shared = candidates.find(({ rows }) => rows * 10 >= total * 9);
+  const listed = [];
+  for (const candidate of candidates) {
+    const { affix, rows } = candidate;
+    const covered = listed.some((longer) => longer.rows * 2 >= rows && longer.affix.length > affix.length && extendsAffix(longer.affix, affix));
+    if (candidate === shared || !covered) {
+      listed.push(candidate);
+    }
+  }
+  return listed
+    .sort((a, b) => b.rows - a.rows)
+    .slice(0, AFFIXES_REPORTED)
+    .map(({ affix, rows }) => ({
       [key]: affix,
-      count,
-      percentage: ((count / total) * 100).toFixed(1),
-    }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 10);
+      count: rows,
+      percentage: ((rows / total) * 100).toFixed(1),
+    }));
 }
 
 /**
@@ -210,16 +303,10 @@ export class StringStats {
   #lengthSum = 0;
   #lengthFreq = new Map();
   // Patterns
-  #prefixes = new Map();
-  #suffixes = new Map();
-  #estimated = false;
-  // Character composition
-  #totalChars = 0;
-  #alphanumeric = 0;
-  #alphabetic = 0;
-  #numeric = 0;
-  #special = 0;
-  #whitespace = 0;
+  #prefixes = new AffixCounts();
+  #suffixes = new AffixCounts();
+  // Character composition: characters by class, a combining mark by the one before it
+  #characters = new Float64Array(MARK);
   #leadingWhitespace = 0;
   #trailingWhitespace = 0;
   #nonAscii = 0;
@@ -231,54 +318,52 @@ export class StringStats {
   // Formats
   #email = 0;
   #url = 0;
-  #phone = 0;
-  #phoneCountries = new Map();
-  #ssn = 0;
-  #ssnCountries = new Map();
+  #numbers = new NumberFormats();
   #dateString = 0;
   #datePatterns = new Map();
-  #samples = { email: [], phone: [], ssn: [], url: [], dateString: [] };
-  // Formats still short of their samples
-  #open = ALL_FORMATS;
+  // By flag, its first rows: the row's place among those sampled, and its text
+  #samples = Array.from({ length: FLAGS }, () => []);
+  #sampled = 0;
+  // Flags still short of their samples, as bits
+  #open = (1 << FLAGS) - 1;
 
   /**
-   * Take a distinct value: its text, and the rows that hold it
+   * Take a value: its text, and the rows that hold it
    * @param {string} value - The value as text
    * @param {number} count - Rows holding it
-   * @returns {number} The formats it matches, as bits, for its rows' samples
+   * @param {boolean} [distinct] - Whether its text is one not taken yet. A field can hold
+   *   one text as several symbols, each taken with its own rows
+   * @returns {number} What it can be counted as, as bits, for its rows' samples
    */
-  add(value, count) {
+  add(value, count, distinct = true) {
     this.#values += count;
-    this.#addLength(value, count);
-    this.#addAffixes(value, count);
-    this.#addCharacters(value, count);
-    this.#addCase(value, count);
-    return this.#addFormats(value.trim(), count);
+    this.#addLength(this.#addCharacters(value, count), count);
+    this.#addAffixes(value, count, distinct ? 1 : 0);
+    return this.#addFormats(value.trim(), count, distinct);
   }
 
   /**
    * Whether a row's value can still be a sample of a format
-   * @param {number} formats - The formats the value matches, as add() returned them
-   * @returns {boolean} True if a format it matches is still short of samples
+   * @param {number} formats - What the value can be counted as, as add() returned it
+   * @returns {boolean} True if something of it is still short of samples
    */
   wantsSample(formats) {
     return (formats & this.#open) !== 0;
   }
 
   /**
-   * Take a row's value as a sample of each format it matches still short of samples
-   * @param {number} formats - The formats it matches, as add() returned them
+   * Take a row's value as a sample of each thing it can be counted as still short of them
+   * @param {number} formats - What it can be counted as, as add() returned it
    * @param {string} trimmed - The value, trimmed
    */
   sample(formats, trimmed) {
-    for (let bit = 0; bit < FORMATS.length; bit++) {
-      const flag = 1 << bit;
-      if (formats & flag & this.#open) {
-        const samples = this.#samples[FORMATS[bit]];
-        samples.push(trimmed);
-        if (samples.length >= SAMPLES) {
-          this.#open &= ~flag;
-        }
+    const place = this.#sampled++;
+    for (let bits = formats & this.#open; bits !== 0; bits &= bits - 1) {
+      const flag = bits & -bits;
+      const samples = this.#samples[31 - Math.clz32(flag)];
+      samples.push({ place, trimmed });
+      if (samples.length >= SAMPLES) {
+        this.#open &= ~flag;
       }
     }
   }
@@ -291,134 +376,121 @@ export class StringStats {
     return this.#open !== 0;
   }
 
-  #addLength(value, count) {
-    const len = characterCount(value);
+  #addLength(len, count) {
     this.#minLength = Math.min(this.#minLength, len);
     this.#maxLength = Math.max(this.#maxLength, len);
     this.#lengthSum += len * count;
     this.#lengthFreq.set(len, (this.#lengthFreq.get(len) || 0) + count);
   }
 
-  #addAffixes(value, count) {
-    if (value.length < 2) {
-      return;
-    }
-    // From two characters to ten, or the whole value
-    const longest = Math.min(value.length, 10);
-    for (let len = 2; len <= longest; len++) {
-      if (addAffix(this.#prefixes, value.substring(0, len), count)) {
-        this.#estimated = true;
+  // From two characters to ten, and never the whole value: that is no part values share
+  #addAffixes(value, count, distinct) {
+    const { length } = value;
+    const longest = Math.min(length - 1, LONGEST_AFFIX);
+    for (let len = SHORTEST_AFFIX; len <= longest; len++) {
+      if (!splitsPair(value, len)) {
+        this.#prefixes.add(value.substring(0, len), count, distinct, length >= 2 * len ? distinct : 0);
       }
     }
-    for (let len = 2; len <= longest; len++) {
-      if (addAffix(this.#suffixes, value.substring(value.length - len), count)) {
-        this.#estimated = true;
+    for (let len = SHORTEST_AFFIX; len <= longest; len++) {
+      if (!splitsPair(value, length - len)) {
+        this.#suffixes.add(value.substring(length - len), count, distinct, length >= 2 * len ? distinct : 0);
       }
     }
   }
 
+  /**
+   * Count a value's characters, and its case
+   * @param {string} value - The value
+   * @param {number} count - Rows holding it
+   * @returns {number} Its characters, as Qlik's Len() counts them: by Unicode code point,
+   *   where JavaScript's length counts an emoji twice
+   */
   #addCharacters(value, count) {
-    this.#totalChars += value.length * count;
-    if (value.length > 0 && /^\s/.test(value)) {
-      this.#leadingWhitespace += count;
-    }
-    if (value.length > 0 && /\s$/.test(value)) {
-      this.#trailingWhitespace += count;
-    }
-    // Each character, as for...of takes them: a surrogate pair is one, a lone surrogate
-    // one too. Only ASCII letters and digits are alphanumeric, and every character
-    // outside the Basic Multilingual Plane is special, so a pair's first unit says it
-    const space = whitespaceTable();
+    const table = classTable();
+    const characters = this.#characters;
+    let length = 0;
+    let nonAscii = 0;
+    let last = OTHER;
+    let upper = false;
+    let lower = false;
+    // Title case: each word's first letter uppercase, the rest lowercase
+    let title = true;
+    let wordStarts = true;
     for (let i = 0; i < value.length; i++) {
       const unit = value.charCodeAt(i);
-      if (unit >= 48 && unit <= 57) {
-        this.#alphanumeric += count;
-        this.#numeric += count;
-      } else if ((unit >= 65 && unit <= 90) || (unit >= 97 && unit <= 122)) {
-        this.#alphanumeric += count;
-        this.#alphabetic += count;
-      } else if (space[unit] === 1) {
-        this.#whitespace += count;
+      let kind = table[unit];
+      if (isHighSurrogate(unit) && i + 1 < value.length && splitsPair(value, i + 1)) {
+        kind = classOf(value.substring(i, i + 2));
+        i++;
+      }
+      if (kind === MARK) {
+        kind = last;
       } else {
-        this.#special += count;
-        if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < value.length) {
-          const next = value.charCodeAt(i + 1);
-          if (next >= 0xdc00 && next <= 0xdfff) {
-            i++;
-          }
+        last = kind;
+        if (kind === SPACE) {
+          wordStarts = true;
+        } else {
+          title &&= (kind === UPPER) === wordStarts;
+          wordStarts = false;
+          upper ||= kind === UPPER;
+          lower ||= kind === LOWER;
         }
       }
-      // Check for non-ASCII characters
-      if (unit > 127) {
-        this.#nonAscii += count;
-      }
+      characters[kind] += count;
+      nonAscii += unit > 127 ? 1 : 0;
+      length++;
     }
-  }
+    this.#nonAscii += nonAscii * count;
+    if (value.length > 0) {
+      this.#leadingWhitespace += table[value.charCodeAt(0)] === SPACE ? count : 0;
+      this.#trailingWhitespace += table[value.charCodeAt(value.length - 1)] === SPACE ? count : 0;
+    }
 
-  #addCase(value, count) {
-    // Skip values with no letters
-    if (!/[a-zA-Z]/.test(value)) {
-      return;
-    }
-    const hasUppercase = /[A-Z]/.test(value);
-    const hasLowercase = /[a-z]/.test(value);
-    if (hasUppercase && !hasLowercase) {
-      this.#uppercase += count;
-    } else if (hasLowercase && !hasUppercase) {
-      this.#lowercase += count;
-    } else if (hasUppercase && hasLowercase) {
+    // A value with no letters that have case is in none
+    if (upper && lower) {
       this.#mixedCase += count;
-      // Title case: each word's first letter uppercase, the rest lowercase
-      const words = value.split(/\s+/);
-      const isTitleCase = words.every((word) => {
-        if (word.length === 0) return true;
-        return /[A-Z]/.test(word[0]) && !/[A-Z]/.test(word.substring(1));
-      });
-      if (isTitleCase) {
-        this.#titleCase += count;
-      }
+      this.#titleCase += title ? count : 0;
+    } else if (upper) {
+      this.#uppercase += count;
+    } else if (lower) {
+      this.#lowercase += count;
     }
+    return length;
   }
 
-  #addFormats(trimmed, count) {
-    let formats = 0;
-    if (PATTERNS.email.test(trimmed)) {
-      this.#email += count;
-      formats |= EMAIL;
-    }
-    if (PATTERNS.url.test(trimmed)) {
-      this.#url += count;
-      formats |= URL;
-    }
-    // The first country whose phone pattern matches; an SSN only if none does
-    let phoneMatched = false;
-    for (const [country, pattern] of PHONE_PATTERNS) {
-      if (pattern.test(trimmed)) {
-        phoneMatched = true;
-        this.#phone += count;
-        this.#phoneCountries.set(country, (this.#phoneCountries.get(country) || 0) + count);
-        formats |= PHONE;
-        break;
-      }
-    }
-    if (!phoneMatched) {
-      for (const [country, pattern] of SSN_PATTERNS) {
-        if (pattern.test(trimmed)) {
-          this.#ssn += count;
-          this.#ssnCountries.set(country, (this.#ssnCountries.get(country) || 0) + count);
-          formats |= SSN;
-          break;
-        }
-      }
-    }
+  #addFormats(trimmed, count, distinct) {
     // Dates are read as profiling reads them (temporal/dateDetection.mjs), by the form they are written in
     const dateForm = textDateForm(trimmed);
     if (dateForm !== null) {
       this.#dateString += count;
       this.#datePatterns.set(dateForm, (this.#datePatterns.get(dateForm) || 0) + count);
-      formats |= DATE_STRING;
+      return DATE_STRING;
     }
-    return formats;
+    if (EMAIL_FORM.test(trimmed)) {
+      this.#email += count;
+      return EMAIL;
+    }
+    if (isUrl(trimmed)) {
+      this.#url += count;
+      return URL;
+    }
+    return this.#numbers.add(trimmed, count, distinct);
+  }
+
+  /**
+   * The first rows of what a format counts, in row order. The first five of several
+   * groups together are among the first five of each
+   * @param {number} flags - What the format counts, as bits
+   * @returns {Array<string>} Up to five values
+   */
+  #samplesOf(flags) {
+    return this.#samples
+      .filter((_, bit) => (flags & (1 << bit)) !== 0)
+      .flat()
+      .sort((a, b) => a.place - b.place)
+      .slice(0, SAMPLES)
+      .map(({ trimmed }) => trimmed);
   }
 
   /**
@@ -450,16 +522,23 @@ export class StringStats {
       distribution[len] = freq;
     }
 
-    const totalChars = this.#totalChars;
+    const totalChars = this.#characters.reduce((sum, count) => sum + count, 0);
     const ofChars = (count) => (totalChars > 0 ? percent1(count, totalChars) : 0);
+    const alphabetic = this.#characters[LETTER] + this.#characters[LOWER] + this.#characters[UPPER];
+    const numeric = this.#characters[DIGIT];
     const patterns = {
       prefixes: commonAffixes(this.#prefixes, "prefix", n),
       suffixes: commonAffixes(this.#suffixes, "suffix", n),
     };
-    if (this.#estimated) {
+    if (this.#prefixes.estimated || this.#suffixes.estimated) {
       // Too many distinct ones to count each: see PREFIXES_COUNTED
       patterns.estimated = true;
     }
+
+    const numbers = this.#numbers.result();
+    const rowsOf = (countries) => [...countries.values()].reduce((sum, rows) => sum + rows, 0);
+    const format = (count, flags) => ({ count, percentage: percent1(count, n), samples: this.#samplesOf(flags) });
+    const { unconfirmed } = numbers;
 
     return {
       isString: true,
@@ -478,11 +557,11 @@ export class StringStats {
       patterns,
 
       characterComposition: {
-        alphanumericPercentage: ofChars(this.#alphanumeric),
-        alphabeticPercentage: ofChars(this.#alphabetic),
-        numericPercentage: ofChars(this.#numeric),
-        specialCharPercentage: ofChars(this.#special),
-        whitespacePercentage: ofChars(this.#whitespace),
+        alphanumericPercentage: ofChars(alphabetic + numeric),
+        alphabeticPercentage: ofChars(alphabetic),
+        numericPercentage: ofChars(numeric),
+        specialCharPercentage: ofChars(this.#characters[OTHER]),
+        whitespacePercentage: ofChars(this.#characters[SPACE]),
         leadingWhitespaceCount: this.#leadingWhitespace,
         trailingWhitespaceCount: this.#trailingWhitespace,
         nonAsciiCount: this.#nonAscii,
@@ -501,24 +580,20 @@ export class StringStats {
       },
 
       formatDetection: {
-        email: { count: this.#email, percentage: percent1(this.#email, n), samples: this.#samples.email },
+        email: format(this.#email, EMAIL),
         phone: {
-          count: this.#phone,
-          percentage: percent1(this.#phone, n),
-          samples: this.#samples.phone,
-          countryBreakdown: Object.fromEntries(this.#phoneCountries),
+          ...format(rowsOf(numbers.phoneCountries), numbers.phoneGroups),
+          countryBreakdown: Object.fromEntries(numbers.phoneCountries),
         },
         ssn: {
-          count: this.#ssn,
-          percentage: percent1(this.#ssn, n),
-          samples: this.#samples.ssn,
-          countryBreakdown: Object.fromEntries(this.#ssnCountries),
+          ...format(rowsOf(numbers.idCountries), numbers.idGroups),
+          countryBreakdown: Object.fromEntries(numbers.idCountries),
+          checkDigits: numbers.checkDigits,
+          unconfirmed: unconfirmed > 0 ? { count: unconfirmed, percentage: percent1(unconfirmed, n) } : null,
         },
-        url: { count: this.#url, percentage: percent1(this.#url, n), samples: this.#samples.url },
+        url: format(this.#url, URL),
         dateString: {
-          count: this.#dateString,
-          percentage: percent1(this.#dateString, n),
-          samples: this.#samples.dateString,
+          ...format(this.#dateString, DATE_STRING),
           patternBreakdown: Object.fromEntries(this.#datePatterns),
         },
       },

@@ -40,3 +40,18 @@ applies to these modules' results before they are compared:
   in chunks hands `src/temporal/` other dates or counts; `test/temporalCadence.test.js`
   checks `src/temporal/` itself. It also describes the span in calendar months, by
   `src/temporal/` too, and puts the quarters in time order, by year and then quarter.
+- #170: string analysis reads Nordic and other European values. `internationalStrings()`
+  gives a text field these from `src/stringFeatures.mjs`, for the distinct texts of the
+  frozen reference's own rows and each one's rows. The test still fails if profiling a
+  file in chunks hands it other texts, counts or samples; `test/stringFormats.test.js`
+  checks what it says of them, against results written out.
+  - **ID numbers, phone numbers and URLs** are told apart by dates, check digits and
+    country codes, and by the rest of the field, rather than by patterns that overlap. ID
+    numbers also say how many pass their check digit, and how many rows only look like one.
+  - **Prefixes and suffixes** are the longest that values share, never a whole value.
+  - **Letters** are letters in every script, and digits digits, so å isn't a special
+    character. Replaced only in a field with a character outside ASCII.
+  - **Upper, lower and title case** count those letters too, so Öst isn't lower case.
+    Replaced in the same fields only.
+  - **Percentages of characters** are of code points, as lengths are, so that an emoji is
+    one character and not half of one. Replaced in the same fields only.

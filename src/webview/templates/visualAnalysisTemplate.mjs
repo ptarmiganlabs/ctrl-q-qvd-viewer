@@ -1048,6 +1048,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
           (fieldResult.stringAnalysis.formatDetection.email.count > 0 ||
             fieldResult.stringAnalysis.formatDetection.phone.count > 0 ||
             fieldResult.stringAnalysis.formatDetection.ssn.count > 0 ||
+            fieldResult.stringAnalysis.formatDetection.ssn.unconfirmed ||
             fieldResult.stringAnalysis.formatDetection.url.count > 0 ||
             fieldResult.stringAnalysis.formatDetection.dateString.count > 0)
             ? html`
@@ -1088,6 +1089,23 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                 : ""
             }
             ${
+              fieldResult.stringAnalysis.formatDetection.phone.count > 0
+                ? html`
+            <div class="stat-item">
+                <span class="stat-label">
+                    Phone Countries
+                    ${createHelpIconHtml("stringPhoneCountries")}
+                </span>
+                <span class="stat-value">${Object.entries(
+                  fieldResult.stringAnalysis.formatDetection.phone.countryBreakdown
+                )
+                  .map(([country, rows]) => `${country}:\u00A0${rows}`)
+                  .join(", ")}</span>
+            </div>
+            `
+                : ""
+            }
+            ${
               fieldResult.stringAnalysis.formatDetection.ssn.count > 0
                 ? html`
             <div class="stat-item">
@@ -1100,6 +1118,53 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                 } (${
                     fieldResult.stringAnalysis.formatDetection.ssn.percentage
                   }%)</span>
+            </div>
+            `
+                : ""
+            }
+            ${
+              fieldResult.stringAnalysis.formatDetection.ssn.count > 0
+                ? html`
+            <div class="stat-item">
+                <span class="stat-label">
+                    ID Countries
+                    ${createHelpIconHtml("stringIdCountries")}
+                </span>
+                <span class="stat-value">${Object.entries(
+                  fieldResult.stringAnalysis.formatDetection.ssn.countryBreakdown
+                )
+                  .map(([country, rows]) => `${country}:\u00A0${rows}`)
+                  .join(", ")}</span>
+            </div>
+            `
+                : ""
+            }
+            ${
+              fieldResult.stringAnalysis.formatDetection.ssn.checkDigits
+                ? html`
+            <div class="stat-item">
+                <span class="stat-label">
+                    ID Check Digits
+                    ${createHelpIconHtml("stringIdCheckDigits")}
+                </span>
+                <span class="stat-value">${fieldResult.stringAnalysis.formatDetection.ssn.checkDigits.passing} valid, ${
+                  fieldResult.stringAnalysis.formatDetection.ssn.checkDigits.failing
+                } not</span>
+            </div>
+            `
+                : ""
+            }
+            ${
+              fieldResult.stringAnalysis.formatDetection.ssn.unconfirmed
+                ? html`
+            <div class="stat-item">
+                <span class="stat-label">
+                    Unconfirmed IDs
+                    ${createHelpIconHtml("stringUnconfirmedIds")}
+                </span>
+                <span class="stat-value">${fieldResult.stringAnalysis.formatDetection.ssn.unconfirmed.count} (${
+                  fieldResult.stringAnalysis.formatDetection.ssn.unconfirmed.percentage
+                }%)</span>
             </div>
             `
                 : ""

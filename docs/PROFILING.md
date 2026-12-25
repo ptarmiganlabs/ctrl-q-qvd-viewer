@@ -230,6 +230,56 @@ Specific quality metrics for temporal data:
 - Null Count: 135
 - Valid %: 97.0%
 
+### String Analysis for Text Fields
+
+For fields of text, the profiling shows how long the values are, what they share, which characters they are made of and which known formats they are in.
+
+#### Length Statistics
+
+The shortest, longest and average length, and the most common one, in characters as Qlik's `Len()` counts them: an emoji is one.
+
+#### Common Prefixes and Suffixes
+
+The longest starts and endings that different values share, from 2 to 10 characters, with the rows that have them:
+
+- **What is listed**: one that at least two different values and 1 row in 50 have. It is at most half as long as most of its values, and a whole value is never one.
+- **One root, not its first letters**: a shorter one is listed next to a longer one only where its rows are split. In a field of `SE-STH-1001`, `SE-GBG-1002` and `SE-MMA-1003`, `SE-` is listed, and then `SE-ST`, `SE-GB` and `SE-MM`.
+- **What nearly all share**: the longest that 9 rows in 10 share is always listed.
+
+#### Character Composition
+
+The share of the field's characters that are letters, digits, whitespace and special characters. Letters and digits are those of every script, so the å in Umeå is a letter. **Non-ASCII** counts the same characters another way: those that a system that only takes ASCII can't hold.
+
+#### Case Analysis
+
+Rows in upper case, in lower case, and in both. Title case is a value of both where each word starts with a capital letter and has no other, such as `Åsa Öberg`. Values without letters that have case, such as `12-34` or `東京`, are in none.
+
+#### Format Detection
+
+- **Email Addresses**
+- **Phone Numbers**, with their countries:
+  - With a country code: `+46 70 174 06 05`, `+44 (0)20 7946 0958`, `0046 70-174 06 05`.
+  - As a country writes its own: `070-174 06 05`, `020 7946 0958`, `(555) 123-4567`, and the eight digits of Denmark and Norway, `12 34 56 78`. A number that starts with 0 is **National**, as several countries write them the same way.
+  - Those that start with 0 may be codes: one in ten numbered like `4711-123-456` does. In a field with ten or more different values of digits and separators, they count only when at least half of those values are phone numbers. Numbers that start with + are left out of that comparison.
+  - Digits alone, `0701740605` or `0046701740605`, only where nine in ten of the field's distinct values of digits alone look like phone numbers.
+- **SSN/ID Numbers**, with their countries: personal ID numbers of Sweden, Denmark, Norway, Finland, Iceland, the US, the UK, Germany, France, the Netherlands and Belgium.
+  - A date in one must exist: `991332-1234` isn't one.
+  - Swedish and Danish numbers are both six digits and four. The date tells them apart, then the check digit, then the rest of the field. **SE or DK** means that nothing tells.
+  - Digits alone, `111222333`, only where nine in ten of the field's distinct values with that many digits are valid.
+  - **ID Check Digits** says how many have a valid check digit. One that doesn't is still counted.
+  - **Unconfirmed IDs** look like ID numbers but aren't counted: the field has ten or more different ones of the form, and fewer than half of those with a date have a valid check digit. Order numbers that start with a date, such as `240115-0011`, look like that.
+- **URLs**: a value that starts with `http://`, `https://` or `www.`, or a site's name with a common ending in lower case, such as `example.com/path`. After `http://`, `https://` or `www.`, the path can have spaces in it. File names (`report.pdf`) and abbreviations (`St.Louis`) aren't.
+- **Date Strings**, in the forms under [Supported date forms](#temporal-analysis-interpretation)
+
+A format is what a value looks like, not proof of what it is. Known limits:
+
+- Column names such as `art.no` and `customer.no` count as URLs, as Norwegian sites end the same way. An address with a less common ending and no `http://`, such as `bit.ly/x`, doesn't.
+- US SSNs written without hyphens count only in a field that also has some with hyphens. Nothing else tells nine digits from an article number, so a field of only `123456789` and the like shows no US ID numbers, even if they are SSNs.
+- Padded numbers and product numbers (EAN-13) that all start with 00 and one country's code, such as `0046500000010`, count as phone numbers if they are as long as that country's.
+- ID numbers made up for a test system most often have invalid check digits, so a field of them shows as unconfirmed.
+- Iceland issues ID numbers without a valid check digit from 14 December 2026. Those are read as Danish.
+- Norway changes its check digits for numbers issued from 2032. Those that only pass the new check aren't read yet.
+
 ### Data Quality Assessment
 
 Every profiled field includes a comprehensive data quality assessment with actionable insights:

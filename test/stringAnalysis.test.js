@@ -371,19 +371,17 @@ suite("String Analysis Test Suite", () => {
       assert.ok(analysis.formatDetection.url.samples.length > 0);
     });
 
-    test("Says which values are URLs, as it always has", () => {
+    test("Says which values are URLs", () => {
       const urls = [
         "https://example.com",
         "http://test.org",
         "www.google.com",
         "example.com/path/to/a-b_c.d",
         "https://sub.example.co.uk/",
-        ".a.com",
-        "a..bc",
-        "EXAMPLE.COM",
+        "a.com/x!",
       ];
-      // An IP address isn't one: what follows the host's dot must be letters
-      const others = ["not a url", "http://", "ftp://x.com", "a.b", "a.com/x!", "x@y.com", "...", "1.2.3.4"];
+      // A host without http:// or www. must end as sites do: test/stringFormats.test.js has more
+      const others = ["not a url", "http://", "ftp://x.com", "a.b", ".a.com", "a..bc", "EXAMPLE.COM", "x@y.com", "...", "1.2.3.4"];
       const data = [...urls, ...others].map((url) => ({ url }));
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "url");
       assert.strictEqual(analysis.formatDetection.url.count, urls.length);
