@@ -902,7 +902,7 @@ export class FieldSummarizer {
     }
     if (kinds.string) {
       this.#strings = new StringStats();
-      this.#formats = new Uint8Array(this.#symbolCount);
+      this.#formats = new Uint32Array(this.#symbolCount);
     }
     this.#marks = new Uint8Array(this.#symbolCount);
   }
@@ -998,9 +998,9 @@ export class FieldSummarizer {
     }
     const value = this.#toValue(symbol);
     const count = this.#counts[code];
-    this.#group(code, value);
+    const distinct = this.#group(code, value);
     if (this.#strings) {
-      this.#formats[code] = this.#strings.add(String(value), count);
+      this.#formats[code] = this.#strings.add(String(value), count, distinct);
     }
     if (this.#dates) {
       const time = this.#dateTime(code, value);
@@ -1054,7 +1054,12 @@ export class FieldSummarizer {
     };
   }
 
-  // A distinct value's first row: its group's, if no other code of the group came first
+  /**
+   * A distinct value's first row: its group's, if no other code of the group came first
+   * @param {number} code - The value's code
+   * @param {*} value - The value
+   * @returns {boolean} Whether it is its group's
+   */
   #group(code, value) {
     if (this.#hashing) {
       const rep = this.#mergedInto.get(code) ?? code;
@@ -1066,7 +1071,9 @@ export class FieldSummarizer {
           this.#groupText.set(rep, text);
         }
         this.#takeGroup(merged ?? this.#counts[rep], text);
-      } else if (this.#groupText.get(rep) !== text) {
+        return true;
+      }
+      if (this.#groupText.get(rep) !== text) {
         // Two texts with one hash
         this.#collided = true;
       }
@@ -1075,8 +1082,10 @@ export class FieldSummarizer {
       if (this.#numberSeen[index] === 0) {
         this.#numberSeen[index] = 1;
         this.#takeGroup(this.#distinct.rows[index], String(value));
+        return true;
       }
     }
+    return false;
   }
 
   #takeGroup(rows, text) {

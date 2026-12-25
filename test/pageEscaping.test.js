@@ -43,9 +43,11 @@ const COMMENT = '</script><h1 id="injected-comment">Injected</h1>';
 const TABLE_NAME = "</script>";
 const ESCAPE = "<!--<script>";
 const STATEMENT = "</SCRIPT ><b>lineage</b>";
-// What its rows say: an email address that is also a common prefix, suffix and
-// duplicate full of markup, a duplicate that ends a script, and line separators
+// What its rows say: an email address and duplicate full of markup; another address, which
+// makes what the two share a common prefix and suffix (#170); a duplicate that ends a
+// script; and line separators
 const EMAIL = "<b>me</b>@example.<i>com</i>";
+const OTHER_EMAIL = "<b>me</b>@2.example.<i>com</i>";
 const VALUE = '</script><img id="injected-value">';
 const LINES = `two${LS}lines${PS}`;
 const ROWS = [
@@ -55,9 +57,10 @@ const ROWS = [
   [VALUE, 4],
   [VALUE, 5],
   [LINES, 6],
+  [OTHER_EMAIL, 7],
 ];
 // The file's text that would be markup in a page, were it not escaped
-const MARKUP = [FIELD, COMMENT, ESCAPE, STATEMENT, EMAIL, VALUE];
+const MARKUP = [FIELD, COMMENT, ESCAPE, STATEMENT, EMAIL, OTHER_EMAIL, VALUE];
 
 // A file with nothing to escape, whose fields get each of the profiling cards: numbers,
 // dates, and strings that are email addresses, duplicates, prefixes and suffixes
@@ -71,9 +74,12 @@ const PLAIN = Array.from({ length: 30 }, (_, i) => ({
 // mostly null: profiled with a limit of 4 unique values, their cards show each of the
 // parts the cards above don't, from issues and warnings to a truncated distribution
 const CONTACTS = ["user@example.com", "555-123-4567", "https://example.com/page", "123-45-6789", "01/02/2024", "", ""];
+// The first rows: an ID number with a check digit, the example Finland's population register
+// shows; ten order numbers that only look like ID numbers (#170); and as many blanks as above
+const IDS = ["131052-308T", ...Array.from({ length: 10 }, (_, i) => `240115-00${11 + i}`), "", "", "", ""];
 const BRANCHED_FIELDS = ["Contact", "Sparse"];
 const BRANCHED = Array.from({ length: 40 }, (_, i) => ({
-  Contact: CONTACTS[i % CONTACTS.length],
+  Contact: IDS[i] ?? CONTACTS[i % CONTACTS.length],
   Sparse: i % 4 === 0 ? `v${i % 3}` : null,
 }));
 const BRANCHED_LIMIT = 4;
@@ -85,7 +91,12 @@ const PARTS = [
   "Duplicated Distinct Values",
   "Top Duplicated Values:",
   "Phone Numbers",
+  "Phone Countries",
   "SSN/ID Numbers",
+  "ID Countries",
+  // ID numbers with a check digit, and what only looks like them (#170)
+  "ID Check Digits",
+  "Unconfirmed IDs",
   "URLs",
   "Date Strings",
   // A date field's cadence (#169)
@@ -756,7 +767,9 @@ suite("Page Escaping Test Suite", () => {
     for (const { value } of fieldResult.qualityMetrics.uniqueness.topDuplicates) {
       assert.ok(html.includes(`<span>${escapeHtml(value)}</span>`), value);
     }
-    for (const { prefix } of fieldResult.stringAnalysis.patterns.prefixes.slice(0, 5)) {
+    const prefixes = fieldResult.stringAnalysis.patterns.prefixes.slice(0, 5);
+    assert.ok(prefixes.some(({ prefix }) => prefix.startsWith("<b>")), "a prefix has markup to escape");
+    for (const { prefix } of prefixes) {
       assert.ok(html.includes(`"${escapeHtml(prefix)}"`), prefix);
     }
 
