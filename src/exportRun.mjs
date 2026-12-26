@@ -29,9 +29,6 @@ import { budgetFor } from "./qvdReader.mjs";
  * dialogs of their own.
  */
 
-// Heap Parquet's footer takes per column of each row group, for its metadata
-export const PARQUET_BYTES_PER_COLUMN_CHUNK = 1024;
-
 // Heap a row object's string takes besides its characters, at two bytes a character at most
 const STRING_HEADER_BYTES = 16;
 const BYTES_PER_TEXT_CHAR = 2;
@@ -74,7 +71,7 @@ function holdLane(lane, signal) {
 export function exportHeapOf({ cost, fields, rows, dictionaryKeys = [] }) {
   const columns = fields.length;
   const chunkRows = Math.min(rows, rowsPerChunk(cost, columns));
-  // parquetjs holds a row group's rows beside a chunk's
+  // Parquet holds a row group's rows beside a chunk's
   const heldRows = (chunkRowsOf) => chunkRowsOf + Math.min(rows, cost.rowGroupRows ?? 0);
   const chunkBytes = (chunkRowsOf, chars) => {
     const held = heldRows(chunkRowsOf);
@@ -97,9 +94,7 @@ export function exportHeapOf({ cost, fields, rows, dictionaryKeys = [] }) {
     dictionaryKeys.map((key) => byName.get(key) ?? { symbols: rows, bytes: 0 }),
     rows
   );
-  if (cost.rowGroupRows > 0) {
-    fixedBytes += Math.ceil(rows / cost.rowGroupRows) * columns * PARQUET_BYTES_PER_COLUMN_CHUNK;
-  }
+  fixedBytes += cost.rowGroupBytes?.(rows, columns) ?? 0;
   return {
     fixedBytes: Math.ceil(fixedBytes),
     chunkRows,

@@ -419,7 +419,8 @@ suite("Memory Guard Test Suite", () => {
     const parquetCost = DataExporter.memoryCost("parquet");
     const one = exportRun.exportHeapOf({ cost: parquetCost, fields, rows: parquetCost.rowGroupRows });
     const two = exportRun.exportHeapOf({ cost: parquetCost, fields, rows: parquetCost.rowGroupRows + 1 });
-    assert.ok(two.fixedBytes - one.fixedBytes >= fields.length * exportRun.PARQUET_BYTES_PER_COLUMN_CHUNK);
+    const { BYTES_PER_COLUMN_CHUNK } = await import("../src/exporters/parquetExporter.mjs");
+    assert.ok(two.fixedBytes - one.fixedBytes >= fields.length * BYTES_PER_COLUMN_CHUNK);
   });
 
   test("A read for an export that holds its text fields' distinct values prices them from the header", async () => {

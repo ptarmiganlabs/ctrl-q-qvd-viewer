@@ -6,13 +6,11 @@ const avro = require("avsc");
 const esbuild = require("esbuild");
 const ExcelJS = require("exceljs");
 const Papa = require("papaparse");
-const parquet = require("parquetjs");
 const { DatabaseSync } = require("node:sqlite");
-// parquetjs's own Thrift, to read the logical types parquetjs reads past
-const thrift = require("thrift");
 const yaml = require("js-yaml");
 const xmljs = require("xml-js");
 const { buildOptions } = require("../esbuild.js");
+const { parquetAnnotations, parquetFooter, readParquet } = require("./parquetFile.js");
 
 // Import exporter modules
 let arrow;
@@ -225,111 +223,6 @@ function makeDateRows() {
     // Midnight, in a column whose other values have a time
     { day: new CalendarDate(Date.UTC(2016, 0, 14)), at: new Date(Date.UTC(2016, 0, 14)) },
   ];
-}
-
-/**
- * Read a Parquet file's schema and rows
- * @param {string} filePath - File path
- * @returns {Promise<{schema: Object<string, string>, rows: Array<Object>}>} Each column's type, ending in ? if the column is optional, and the rows
- */
-async function readParquet(filePath) {
-  const reader = await parquet.ParquetReader.openFile(filePath);
-  try {
-    const schema = {};
-    for (const [name, field] of Object.entries(reader.getSchema().fields)) {
-      const optional = field.repetitionType === "OPTIONAL" ? "?" : "";
-      schema[name] = `${field.originalType ?? field.primitiveType}${optional}`;
-    }
-    const rows = [];
-    const cursor = reader.getCursor();
-    let row;
-    while ((row = await cursor.next())) {
-      // parquetjs leaves a null out of the row
-      rows.push(Object.fromEntries(Object.keys(schema).map((name) => [name, row[name] ?? null])));
-    }
-    return { schema, rows };
-  } finally {
-    await reader.close();
-  }
-}
-
-/**
- * Read the logical type of each Parquet column that has one: its footer's
- * SchemaElement field 10, which parquetjs's reader skips
- * @param {string} filePath - File path
- * @returns {Object<string, string>} Such as {at: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)"}
- */
-function parquetLogicalTypes(filePath) {
-  const bytes = fs.readFileSync(filePath);
-  const footerLength = bytes.readUInt32LE(bytes.length - 8);
-  const footer = bytes.subarray(bytes.length - 8 - footerLength, bytes.length - 8);
-  const input = new thrift.TCompactProtocol(new thrift.TFramedTransport(footer));
-  // Call read for each field of the struct at hand, and skip the fields it doesn't read
-  const fields = (read) => {
-    input.readStructBegin();
-    for (;;) {
-      const { ftype, fid } = input.readFieldBegin();
-      if (ftype === thrift.Thrift.Type.STOP) {
-        break;
-      }
-      if (!read(fid, ftype)) {
-        input.skip(ftype);
-      }
-      input.readFieldEnd();
-    }
-    input.readStructEnd();
-  };
-
-  const types = {};
-  fields((metadataField) => {
-    // FileMetaData.schema
-    if (metadataField !== 2) {
-      return false;
-    }
-    const { size } = input.readListBegin();
-    for (let i = 0; i < size; i++) {
-      let name;
-      let logicalType;
-      fields((elementField) => {
-        if (elementField === 4) {
-          name = input.readString();
-          return true;
-        }
-        if (elementField !== 10) {
-          return false;
-        }
-        fields((kind) => {
-          // LogicalType.TIMESTAMP
-          if (kind !== 8) {
-            logicalType = `type ${kind}`;
-            return false;
-          }
-          let adjusted;
-          let unit;
-          fields((timestampField) => {
-            if (timestampField === 1) {
-              adjusted = input.readBool();
-              return true;
-            }
-            fields((unitField) => {
-              unit = ["", "MILLIS", "MICROS", "NANOS"][unitField];
-              return false;
-            });
-            return true;
-          });
-          logicalType = `TIMESTAMP(isAdjustedToUTC=${adjusted}, ${unit})`;
-          return true;
-        });
-        return true;
-      });
-      if (logicalType) {
-        types[name] = logicalType;
-      }
-    }
-    input.readListEnd();
-    return true;
-  });
-  return types;
 }
 
 /**
@@ -2280,11 +2173,8 @@ suite("Exporter Test Suite", () => {
     // A timestamp is milliseconds, marked as a timestamp with no time zone
     await parquetExporter.exportToParquet(rows, file("parquet"));
     assert.deepStrictEqual(await readParquet(file("parquet")), {
-      schema: { when: "INT64?" },
-      rows: [{ when: when.getTime() }, { when: null }, { when: null }],
-    });
-    assert.deepStrictEqual(parquetLogicalTypes(file("parquet")), {
-      when: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)",
+      schema: { when: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)?" },
+      rows: [{ when }, { when: null }, { when: null }],
     });
 
     await avroExporter.exportToAvro(rows, file("avro"));
@@ -2336,14 +2226,11 @@ suite("Exporter Test Suite", () => {
 
     await parquetExporter.exportToParquet(rows, file("parquet"));
     assert.deepStrictEqual(await readParquet(file("parquet")), {
-      schema: { day: "DATE", at: "INT64" },
-      // parquetjs reads a date back as a plain Date
-      rows: rows.map((row) => ({ day: new Date(row.day.getTime()), at: row.at.getTime() })),
+      schema: { day: "DATE", at: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)" },
+      rows: rows.map((row) => ({ day: new Date(row.day.getTime()), at: row.at })),
     });
     // Not TIMESTAMP_MILLIS, which says UTC: pyarrow reads it as timestamp[ms, tz=UTC]
-    assert.deepStrictEqual(parquetLogicalTypes(file("parquet")), {
-      at: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)",
-    });
+    assert.deepStrictEqual(await parquetAnnotations(file("parquet")), { day: "DATE" });
 
     await avroExporter.exportToAvro(rows, file("avro"));
     const { fileSchema, records } = await decodeAvro(fs.readFileSync(file("avro")));
@@ -2454,11 +2341,10 @@ suite("Exporter Test Suite", () => {
     const taxi = await read("chicago_taxi_rides/chicago_taxi_rides_2016_01.qvd", 100);
     const parquetPath = path.join(outputDir, "taxi.parquet");
     await parquetExporter.exportToParquet(taxi, parquetPath);
-    const { rows } = await readParquet(parquetPath);
-    const logicalTypes = parquetLogicalTypes(parquetPath);
-    assert.strictEqual(logicalTypes.trip_start_timestamp, "TIMESTAMP(isAdjustedToUTC=false, MILLIS)");
-    assert.strictEqual(logicalTypes.trip_end_timestamp, "TIMESTAMP(isAdjustedToUTC=false, MILLIS)");
-    assert.strictEqual(rows[0].trip_start_timestamp, Date.UTC(2016, 0, 13, 6, 15));
+    const { schema, rows } = await readParquet(parquetPath);
+    assert.strictEqual(schema.trip_start_timestamp, "TIMESTAMP(isAdjustedToUTC=false, MILLIS)");
+    assert.strictEqual(schema.trip_end_timestamp, "TIMESTAMP(isAdjustedToUTC=false, MILLIS)");
+    assert.deepStrictEqual(rows[0].trip_start_timestamp, new Date(Date.UTC(2016, 0, 13, 6, 15)));
 
     // Dates from 1756 on, in a field tagged $numeric and $integer
     const stockholm = await read("stockholm_temp/stockholm_temp.qvd", 1000);
@@ -2499,15 +2385,11 @@ suite("Exporter Test Suite", () => {
     const parquetPath = path.join(outputDir, "shown-as-days.parquet");
     await parquetExporter.exportToParquet(result.data, parquetPath);
 
-    assert.deepStrictEqual(parquetLogicalTypes(parquetPath), {
-      shownAsDays: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)",
-    });
-    // parquetjs reads a timestamp back as its milliseconds, and a date as a plain Date
     assert.deepStrictEqual(await readParquet(parquetPath), {
-      schema: { shownAsDays: "INT64", days: "DATE" },
+      schema: { shownAsDays: "TIMESTAMP(isAdjustedToUTC=false, MILLIS)", days: "DATE" },
       rows: [
-        { shownAsDays: Date.UTC(2016, 0, 13, 18), days: new Date(Date.UTC(2016, 0, 13)) },
-        { shownAsDays: Date.UTC(2016, 0, 14, 6), days: new Date(Date.UTC(2016, 0, 14)) },
+        { shownAsDays: new Date(Date.UTC(2016, 0, 13, 18)), days: new Date(Date.UTC(2016, 0, 13)) },
+        { shownAsDays: new Date(Date.UTC(2016, 0, 14, 6)), days: new Date(Date.UTC(2016, 0, 14)) },
       ],
     });
   });
@@ -2524,12 +2406,9 @@ suite("Exporter Test Suite", () => {
 
     // An instant: the logical type says so, and the older annotation, for older readers
     await parquetExporter.exportToParquet(rows, file("parquet"), options);
-    assert.deepStrictEqual(parquetLogicalTypes(file("parquet")), {
-      at: "TIMESTAMP(isAdjustedToUTC=true, MILLIS)",
-    });
+    assert.deepStrictEqual(await parquetAnnotations(file("parquet")), { day: "DATE", at: "TIMESTAMP_MILLIS" });
     assert.deepStrictEqual(await readParquet(file("parquet")), {
-      schema: { day: "DATE", at: "TIMESTAMP_MILLIS" },
-      // parquetjs reads both back as plain Dates
+      schema: { day: "DATE", at: "TIMESTAMP(isAdjustedToUTC=true, MILLIS)" },
       rows: rows.map((row, index) => ({ day: new Date(row.day.getTime()), at: new Date(instants[index]) })),
     });
 
@@ -2787,7 +2666,7 @@ suite("Exporter Test Suite", () => {
       asked.picks.map(({ options }) => options.title),
       ["Time Zone of the Timestamps"]
     );
-    assert.deepStrictEqual(parquetLogicalTypes(parquetPath), { at: "TIMESTAMP(isAdjustedToUTC=true, MILLIS)" });
+    assert.strictEqual((await readParquet(parquetPath)).schema.at, "TIMESTAMP(isAdjustedToUTC=true, MILLIS)");
 
     // Without an answer, nothing is exported
     const cancelledPath = path.join(outputDir, "cancelled.parquet");
@@ -2970,6 +2849,9 @@ suite("Exporter Test Suite", () => {
           await workbook.xlsx.readFile(file);
           return workbook.worksheets[0].getRow(1).values.slice(1).map((v) => v.richText?.map((r) => r.text).join("") ?? String(v));
         }
+        case "parquet":
+          // Not from readParquet(), whose objects list an integer-like name first
+          return (await parquetFooter(file)).schema.slice(1).map((element) => element.name);
         case "arrow":
           return arrow.tableFromIPC(fs.readFileSync(file)).schema.fields.map((field) => field.name);
         case "sqlite": {
@@ -2989,9 +2871,7 @@ suite("Exporter Test Suite", () => {
     }
 
     test("Every format writes a QVD's fields in file order, an integer-like name in its place", async () => {
-      // Parquet isn't among them: parquetjs takes its schema as an object, so it lists
-      // integer-like names first whatever order it is given (#180)
-      for (const format of ["csv", "json", "yaml", "xlsx", "arrow", "sqlite", "sql", "qvs"]) {
+      for (const format of ["csv", "json", "yaml", "xlsx", "parquet", "arrow", "sqlite", "sql", "qvs"]) {
         const names = await namesIn(format, await exportQvd(awkwardQvd, format));
         assert.deepStrictEqual(names.slice(0, 3), ["Region", "2020", "2019"], format);
         assert.deepStrictEqual(names, AWKWARD_NAMES, format);
@@ -3117,7 +2997,7 @@ suite("Exporter Test Suite", () => {
     });
 
     test("A QVD with no rows keeps its fields in every format that holds them", async () => {
-      for (const format of ["csv", "xlsx", "arrow", "sqlite", "sql", "qvs"]) {
+      for (const format of ["csv", "xlsx", "parquet", "arrow", "sqlite", "sql", "qvs"]) {
         assert.deepStrictEqual(await namesIn(format, await exportQvd(emptyQvd, format)), ["Country", "Year", "Sales"], format);
       }
       const { fileSchema, records } = await decodeAvro(fs.readFileSync(await exportQvd(emptyQvd, "avro")));
@@ -3130,14 +3010,14 @@ suite("Exporter Test Suite", () => {
       assert.ok(!sql.includes("NOT NULL"), "no row says a field holds no nulls");
     });
 
-    test("Parquet refuses a QVD with no rows, saying why rather than undefined", async () => {
-      const target = path.join(outputDir, "empty-names.parquet");
-      await assert.rejects(exportQvd(emptyQvd, "parquet"), (error) => {
-        assert.match(error.message, /no rows can't be exported to Parquet/);
-        assert.doesNotMatch(error.message, /undefined/);
-        return true;
+    test("Parquet writes a QVD with no rows as text fields that can hold nulls", async () => {
+      // arrow-rs refuses a file whose list of row groups is empty, as hyparquet-writer writes it
+      const file = await exportQvd(emptyQvd, "parquet");
+      assert.deepStrictEqual(await readParquet(file), {
+        schema: { Country: "UTF8?", Year: "UTF8?", Sales: "UTF8?" },
+        rows: [],
       });
-      assert.ok(!fs.existsSync(target));
+      assert.deepStrictEqual((await parquetFooter(file)).row_groups.map((group) => group.num_rows), [0n]);
     });
   });
 });
