@@ -4,6 +4,13 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.4...v1.6.5) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** upgrade qvdjs to 4.2.3 ([8355afb](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/8355afbc06fed18bdd7d1e1fad321bb9485a39b0))
+
 ## [1.6.4](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.3...v1.6.4) (2026-12-26)
 
 
