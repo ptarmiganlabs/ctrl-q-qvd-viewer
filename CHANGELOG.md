@@ -4,6 +4,14 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.6](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.5...v1.6.6) (2026-12-26)
+
+
+### Bug Fixes
+
+* **export:** compress Parquet files with ZSTD, which Qlik Sense also loads on older processors ([8719a03](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/8719a0392feadafeabdfaed930091c0f104751dc)), closes [#180](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/180)
+* **export:** write smaller, compressed Parquet files, with fields in the QVD's order ([fe16076](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/fe16076e0885105f82439c92ba193c351917cc96)), closes [#180](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/180)
+
 ## [1.6.5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.4...v1.6.5) (2026-12-26)
 
 
