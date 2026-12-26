@@ -164,7 +164,7 @@ suite("Parquet Export Test Suite", function () {
     ]);
   });
 
-  test("Pages are compressed with Snappy, and each row group has its smallest and largest values", async () => {
+  test("Pages are compressed with ZSTD, and each row group has its smallest and largest values", async () => {
     const rows = Array.from({ length: 1000 }, (_, i) => ({
       id: i - 500,
       real: i / 8,
@@ -172,7 +172,8 @@ suite("Parquet Export Test Suite", function () {
       day: i % 4 === 0 ? null : new CalendarDate(Date.UTC(1969, 11, 1 + (i % 60))),
     }));
     const [group] = (await parquetFooter(await exported(rows))).row_groups;
-    assert.deepStrictEqual([...new Set(group.columns.map((column) => column.meta_data.codec))], ["SNAPPY"]);
+    // Never Snappy: loading it crashes the Qlik Sense engine on processors without BMI2
+    assert.deepStrictEqual([...new Set(group.columns.map((column) => column.meta_data.codec))], ["ZSTD"]);
     const bounds = Object.fromEntries(
       group.columns.map(({ meta_data: { path_in_schema: at, statistics } }) => [
         at[0],
@@ -241,7 +242,7 @@ suite("Parquet Export Test Suite", function () {
   test("The last row group is in the file before the source is asked for more, so that a late Cancel counts", async () => {
     const target = path.join(fs.mkdtempSync(path.join(dir, "cancel-")), "rows.parquet");
     fs.writeFileSync(target, "what was there");
-    // More than is held in memory before it is written, whatever Snappy makes of it
+    // More than is held in memory before it is written, whatever ZSTD makes of it
     const rows = Array.from({ length: 1000 }, () => ({ text: crypto.randomBytes(500).toString("hex") }));
     const others = () => fs.readdirSync(path.dirname(target)).filter((name) => name !== "rows.parquet");
     const cancelled = {

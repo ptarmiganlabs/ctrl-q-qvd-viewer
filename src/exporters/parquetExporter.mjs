@@ -1,3 +1,4 @@
+import { zstdCompressSync } from 'zlib';
 import { ByteWriter, ParquetWriter } from 'hyparquet-writer';
 import { nextTurn, rowsPerChunk, tryBookHeap } from '../memoryGuard.mjs';
 import { sourceOf } from '../exportSource.mjs';
@@ -30,9 +31,10 @@ export const ROW_GROUP_CHARS = 2 ** 24;
 // Rows in a row group at least, whatever its cells and text, but for the last: with fewer,
 // the footer would outgrow what the groups hold. Where memory is short, every group has these
 export const ROW_GROUP_MIN_ROWS = 4096;
-// What the pages are compressed with. hyparquet-writer brings Snappy itself. Another
-// codec needs its function in ParquetWriter's compressors, such as node:zlib's
-const CODEC = "SNAPPY";
+// What the pages are compressed with. Not Snappy, which hyparquet-writer brings: loading
+// such a file crashes the Qlik Sense engine on a processor without the BMI2 instructions,
+// as Intel's from before 2013 are. ZSTD loads there, and gives smaller files
+const CODEC = "ZSTD";
 // Bytes in a page, and in a column's dictionary of a group, before compression
 const PAGE_BYTES = 2 ** 20;
 const DICTIONARY_BYTES = 2 ** 20;
@@ -258,6 +260,7 @@ async function writeRows(file, source, columns, chunkRows) {
     writer: new FileHandleWriter(file),
     schema: [{ name: "root", num_children: columns.length }, ...columns.map(({ element }) => element)],
     codec: CODEC,
+    compressors: { [CODEC]: (page) => zstdCompressSync(page) },
     statistics: true,
     offsetIndex: false,
   });
