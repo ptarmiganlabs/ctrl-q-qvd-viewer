@@ -4,6 +4,15 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.4](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.3...v1.6.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** bump ws from 8.22.0 to 8.23.4 ([cb64a46](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/cb64a46b6a3ae7e2939a35af5c2a4d405c73610f))
+* **deps:** bump ws from 8.22.0 to 8.23.4 ([9a2e2d6](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9a2e2d6173c8f5e48a0c3960e10d577b966038b4))
+* **profiling:** read Nordic and other European ID numbers, phone numbers and letters ([8a2221f](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/8a2221f7a89e642652c676663b5f1a90fc170eb5)), closes [#170](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/170)
+
 ## [1.6.3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.2...v1.6.3) (2026-12-03)
 
 
