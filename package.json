@@ -176,7 +176,7 @@
   "dependencies": {
     "apache-arrow": "^21.2.0",
     "avsc": "^5.7.9",
-    "chart.js": "^4.6.1",
+    "chart.js": "^4.6.3",
     "exceljs": "^4.4.0",
     "hyparquet-writer": "^0.18.10",
     "js-yaml": "^5.5.0",
