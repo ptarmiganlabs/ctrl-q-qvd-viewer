@@ -15,7 +15,7 @@ This is a Visual Studio Code extension for viewing Qlik Sense and QlikView QVD f
 - **Platform**: VS Code Extension API
 - **Key Dependencies**:
   - `qvdjs` - QVD file parsing
-  - `apache-arrow`, `avsc`, `papaparse`, `parquetjs` - Data export formats
+  - `apache-arrow`, `avsc`, `hyparquet-writer`, `papaparse` - Data export formats
   - `exceljs` - Excel export
   - `node:sqlite` (built into Node.js) - SQLite export
 - **Testing**: VS Code Test framework with Mocha

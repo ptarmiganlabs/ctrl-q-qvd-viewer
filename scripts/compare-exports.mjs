@@ -16,11 +16,15 @@
  * "Generated" lines of the text formats, Excel's dates in docProps/core.xml and its
  * zip's entry dates (each entry is compared once inflated), and Avro's random sync
  * marker. SQLite databases are compared by schema, and by each row's values with the
- * storage class of each. An export that fails is compared by its failure, its first
- * line. Prints a table, and exits with 1 if any pair differs.
+ * storage class of each. Parquet files are compared by what they hold, not by how it is
+ * laid out: each field's types, annotations and nullability, whatever order the fields
+ * are in, the row count and every value, doubles bit by bit. The values are read with
+ * arrow-rs, which neither parquetjs nor hyparquet-writer, the writers, have a part in.
+ * An export that fails is compared by its failure, its first line. Prints a table, and
+ * exits with 1 if any pair differs.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, openAsBlob, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,8 +111,10 @@ function runOne(repo, qvd, format, variant, outFile) {
     });
     return { seconds: (Date.now() - started) / 1000, failure: null };
   } catch (error) {
-    const lines = String(error.stderr).split("\n").filter((line) => /Error|failed/.test(line));
-    return { seconds: (Date.now() - started) / 1000, failure: lines[0]?.trim() ?? "failed" };
+    // The line that starts with the error's name, or V8's when the heap ran out. Node shows
+    // the line of code that threw above it, which may name an error but not say why
+    const reason = String(error.stderr).split("\n").find((line) => /^(\w*Error\b|FATAL ERROR)/.test(line));
+    return { seconds: (Date.now() - started) / 1000, failure: reason?.trim() ?? "failed" };
   }
 }
 
@@ -221,14 +227,99 @@ async function sqliteContent(file) {
   }
 }
 
+// Rows of a Parquet file read at a time
+const PARQUET_BATCH_ROWS = 65536;
+
+/**
+ * A Parquet file's fields, as its footer has them
+ * @param {Blob} blob - The file
+ * @returns {Promise<Map<string, string>>} Each field's schema element, as JSON, by name:
+ *   its type, its older and newer annotations, and whether it can be null
+ */
+async function parquetFields(blob) {
+  const { parquetMetadataAsync } = await import("hyparquet");
+  const { schema } = await parquetMetadataAsync({
+    byteLength: blob.size,
+    slice: (start, end) => blob.slice(start, end).arrayBuffer(),
+  });
+  const element = (field) => JSON.stringify(Object.entries(field).sort(([a], [b]) => (a < b ? -1 : 1)));
+  return new Map(schema.slice(1).map((field) => [field.name, element(field)]));
+}
+
+/**
+ * A Parquet file's rows, as arrow-rs reads them
+ * @param {Blob} blob - The file
+ * @param {Array<string>} names - Its fields
+ * @returns {AsyncGenerator<{rows: number, columns: Array<import("apache-arrow").Vector>}>} A
+ *   batch of rows at a time, with a column for each of the names
+ */
+async function* parquetBatches(blob, names) {
+  const { ParquetFile } = await import("parquet-wasm");
+  const { tableFromIPC } = await import("apache-arrow");
+  const file = await ParquetFile.fromFile(blob);
+  for await (const batch of await file.stream({ batchSize: PARQUET_BATCH_ROWS })) {
+    const table = tableFromIPC(batch.intoIPCStream());
+    const at = names.map((name) => table.schema.fields.findIndex((field) => field.name === name));
+    yield { rows: table.numRows, columns: at.map((index) => table.getChildAt(index)) };
+  }
+}
+
+/**
+ * How two Parquet files differ, if they do
+ * @param {string} a - One file
+ * @param {string} b - The other
+ * @returns {Promise<string|null>} The first difference found, or null
+ */
+async function parquetDifference(a, b) {
+  const blobs = [await openAsBlob(a), await openAsBlob(b)];
+  const [left, right] = [await parquetFields(blobs[0]), await parquetFields(blobs[1])];
+  for (const name of new Set([...left.keys(), ...right.keys()])) {
+    if (left.get(name) !== right.get(name)) {
+      return `field ${name}: ${left.get(name)} and ${right.get(name)}`;
+    }
+  }
+  const names = [...left.keys()];
+  const sides = blobs.map((blob) => ({ batches: parquetBatches(blob, names), batch: { rows: 0, columns: [] }, at: 0 }));
+  for (let row = 0; ; ) {
+    // The two files' batches needn't be cut at the same rows
+    for (const side of sides) {
+      while (side.batch && side.at === side.batch.rows) {
+        side.batch = (await side.batches.next()).value;
+        side.at = 0;
+      }
+    }
+    const [l, r] = sides;
+    if (!l.batch || !r.batch) {
+      return l.batch === r.batch ? null : `only one has a row ${row}`;
+    }
+    const rows = Math.min(l.batch.rows - l.at, r.batch.rows - r.at);
+    for (let c = 0; c < names.length; c++) {
+      for (let i = 0; i < rows; i++) {
+        const [value, other] = [l.batch.columns[c].get(l.at + i), r.batch.columns[c].get(r.at + i)];
+        if (!Object.is(value, other)) {
+          return `field ${names[c]}, row ${row + i}: ${value} and ${other}`;
+        }
+      }
+    }
+    l.at += rows;
+    r.at += rows;
+    row += rows;
+  }
+}
+
 /**
  * Whether two exports are the same, once what differs from run to run is set aside
  * @param {string} format - The format
  * @param {string} a - One file
  * @param {string} b - The other
- * @returns {Promise<"identical"|"same once normalized"|"different">} How they compare
+ * @returns {Promise<string>} "identical", "same once normalized", or "different", which
+ *   for Parquet says where
  */
 async function compare(format, a, b) {
+  if (format === "parquet") {
+    const difference = await parquetDifference(a, b);
+    return difference === null ? "same once normalized" : `different: ${difference}`;
+  }
   const left = readFileSync(a);
   const right = readFileSync(b);
   if (left.equals(right)) {

@@ -301,7 +301,10 @@ export function heldTextBytes(fields, rows, shares) {
  * @property {number} [bytesPerSymbolByte] - Memory per byte of such a field's symbols in the
  *   QVD: the text of its distinct values, which is held to the end too, if outside the heap
  * @property {number} [rowGroupRows] - Rows it holds beside a chunk's before it writes them,
- *   as Parquet's row groups, each of which adds to the footer it holds to the end
+ *   as Parquet's row groups, at least
+ * @property {function(number, number): number} [rowGroupBytes] - Heap its row groups take
+ *   besides, given the rows and the fields per row: what they add to the footer, which it
+ *   holds to the end
  */
 
 /**
