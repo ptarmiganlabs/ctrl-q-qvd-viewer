@@ -4,6 +4,20 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.7](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.6...v1.6.7) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** bump chart.js from 4.6.1 to 4.6.3 ([20f111b](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/20f111b5c061d0ebf4df53b3ac9dea248d30c4f4))
+* **export:** keep the blanks and tabs at either end of a value in Qlik scripts ([ddcd2c2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/ddcd2c244b1dc84f5617601b8051f62cafc4f16e)), refs [#253](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/253)
+
+
+### Miscellaneous
+
+* **deps-dev:** bump cross-spawn from 7.0.6 to 7.1.2 ([e28a468](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/e28a468d386ee7b80b6f199ec8bff0800db97eec))
+* **deps-dev:** bump the dev-dependencies group across 1 directory with 3 updates ([a248802](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/a248802aa499691fd2c5b913b8a1eb877617bda6))
+
 ## [1.6.6](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.5...v1.6.6) (2026-12-26)
 
 
