@@ -472,8 +472,10 @@ The exported script includes:
 - INLINE LOAD statements with the chosen delimiter
 - Proper delimiter specification in the statement
 - One table, `Distribution`, holding every field's values, with a `Field` column naming the field each row is of. The first field's LOAD makes the table, and each further field's is concatenated to it. Earlier versions loaded each field into a table of its own, `[field_Distribution]`, all with the same three fields, so Qlik added them all to the first, and which field a row was of was lost
-- A value holding the delimiter is quoted, and a `]` is doubled, so that the value stays whole and doesn't end the INLINE table. A value that starts with a single quote, such as `'abc'` or `'s-Hertogenbosch`, is put in double quotes, as Qlik would otherwise take the quotes away, or run the value on into the next one. So is a value of blanks only, as Qlik takes the blanks at the start of a line away, and a tab delimiter after them
-- A line break in a value, or in a field or QVD name in a comment, is written as a space, so that a comment stays a comment and a row stays one row. The `Field` column keeps a field name's line breaks, written as `Chr(13)` and `Chr(10)`, so that it is the name the QVD has
+- A value holding the delimiter is quoted, and a `]` is doubled, so that the value stays whole and doesn't end the INLINE table. A value that starts with a single quote, such as `'abc'` or `'s-Hertogenbosch`, is put in double quotes, as Qlik would otherwise take the quotes away, or run the value on into the next one.
+- A value with a blank or a tab at either end keeps them: it is put in double quotes, and the script sets Qlik's `Verbatim` variable to 1 before the first field's LOAD. After the last one it puts `Verbatim` back as it was, so the rest of your load script isn't affected, and removes the variable it kept it in, `vCtrlQVerbatim`. Earlier versions loaded such a value without them, so that `a` and the same with a blank before it were one value in Qlik, though two in the profile
+- A value that reads as a number, with a blank or a tab at either end, is loaded as text, also when it is a number the QVD shows that way. As a number, it would be the same value to Qlik as the number without them, and Qlik shows one text for both, whichever field they are of
+- A line break in a value, or in a field or QVD name in a comment, is written as a space, so that a comment stays a comment and a row stays one row. One at the end of a value is a space there, too. The `Field` column keeps a field name's line breaks, written as `Chr(13)` and `Chr(10)`, so that it is the name the QVD has
 - The rows that are null or empty, which the profile shows as "(NULL/Empty)", are a row of their own at the end of each field's values, kept whatever the row limit. Its `NullOrEmpty` is 1, where every value's is 0, and its `Value` is null: the script writes `(NULL/Empty)` there, so that no line starts with the delimiter, and the LOAD makes it null. So it is no value of the field in a list box, a filter or a distinct count, yet its `Count` is there, and selecting `NullOrEmpty` = 1 finds it. Earlier versions loaded it as the value `(NULL/Empty)`, which a field holding that text couldn't be told apart from
 
 **Example with Pipe delimiter, top 100 values:**
@@ -485,13 +487,17 @@ The exported script includes:
 // Delimiter: Pipe (|)
 // Max rows per field: 100
 
+// Verbatim keeps the blanks at either end of the values below. It is put back after them
+LET vCtrlQVerbatim = Verbatim;
+SET Verbatim = 1;
+
 // Field: color_id
 // Total Rows: 580,251
 // Unique Values: 131
 // NOTE: Exporting top 100 values out of 131 total
 
 Distribution:
-LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty, 'color_id' AS Field INLINE [
+LOAD If(NullOrEmpty = 1, Null(), If(Len(Value) > Len(Trim(Value)), Text(Value), Value)) AS Value, Count, Percentage, NullOrEmpty, 'color_id' AS Field INLINE [
 Value|Count|Percentage|NullOrEmpty
 0|115176|19.85|0
 15|66549|11.47|0
@@ -500,6 +506,9 @@ Value|Count|Percentage|NullOrEmpty
 72|43913|7.57|0
 ...
 ] (Delimiter is '|');
+
+LET Verbatim = vCtrlQVerbatim;
+LET vCtrlQVerbatim = Null();
 ```
 
 ### Using the QVS Script

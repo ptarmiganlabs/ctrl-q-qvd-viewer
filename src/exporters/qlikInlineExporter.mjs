@@ -28,6 +28,25 @@ export const memoryCost = {
 };
 
 /**
+ * The lines a script sets Verbatim to 1 with before its INLINE loads. Qlik takes the
+ * blanks at either end of a value away, in quotes too, unless Verbatim is 1 (#253). The
+ * script is pasted into the user's own, so what Verbatim was is kept, as a copy rather
+ * than as text to expand, for VERBATIM_BACK to put back after the loads
+ */
+export const VERBATIM_ON = [
+  "// Verbatim keeps the blanks at either end of the values below. It is put back after them",
+  "LET vCtrlQVerbatim = Verbatim;",
+  "SET Verbatim = 1;",
+];
+
+/**
+ * The lines that put Verbatim back as VERBATIM_ON found it. Reloads on Qlik Sense showed
+ * it as before when it was 1, 0 or never set, neither variable left in the app in the
+ * last case, and the same with both sets of lines twice in a script (#253)
+ */
+export const VERBATIM_BACK = ["LET Verbatim = vCtrlQVerbatim;", "LET vCtrlQVerbatim = Null();"];
+
+/**
  * Times a character appears in a text
  * @param {string} text - The text
  * @param {string} char - The character
@@ -85,6 +104,9 @@ export function inlineFieldNames(columns) {
  * characters, and a field that only starts with one runs on past the delimiter to the
  * next quote of its kind: a reload on Qlik Sense showed 's-Hertogenbosch take the field
  * after it, it's, into itself (#250).
+ * One that starts or ends with a blank or a tab is put in double quotes too, as Qlik takes
+ * both away from a field without them. In quotes a tab stays, and a blank does while
+ * Verbatim is 1: see VERBATIM_ON (#253). Hard spaces stay without quotes.
  * @param {string} text - The field's text
  * @param {string} char - The delimiter
  * @returns {string} The field
@@ -92,7 +114,7 @@ export function inlineFieldNames(columns) {
 export function inlineField(text, char) {
   const field = oneLine(text).replace(/\]/g, "]]");
   const first = field.trimStart()[0];
-  const quoted = first === '"' || first === "'" || field.includes(char);
+  const quoted = first === '"' || first === "'" || field.includes(char) || /^[ \t]|[ \t]$/.test(field);
   return quoted ? `"${field.replace(/"/g, '""')}"` : field;
 }
 
@@ -100,8 +122,9 @@ export function inlineField(text, char) {
  * A line of the INLINE table: its fields, as inlineField() writes them, joined with the
  * delimiter. Qlik takes the blanks at the start of a line away, and a tab with them: a
  * reload on Qlik Sense showed a row whose first field was empty, with the tab delimiter,
- * load one column to the left (#250). So a first field that is empty or blank is put in
- * double quotes, and the line never starts with the delimiter
+ * load one column to the left (#250). So a first field that is empty, or blank without
+ * the quotes inlineField() gives blanks, is put in double quotes, and the line never
+ * starts with the delimiter
  * @param {Array<string|number>} fields - The line's fields
  * @param {string} char - The delimiter
  * @returns {string} The line
@@ -225,6 +248,8 @@ export async function exportToQlikInline(
       }`
     );
     lines.push("");
+    lines.push(VERBATIM_ON.join("\n"));
+    lines.push("");
 
     // Start the LOAD statement
     lines.push("DataTable:");
@@ -266,8 +291,10 @@ export async function exportToQlikInline(
       await file.writeFile(lines.join("\n"));
       await writeChunks(file, exportData, chunkRows, (rows) => `\n${rows.map(rowLine).join("\n")}`);
 
-      // Close the inline load with proper delimiter syntax
-      await file.writeFile(`\n] (Delimiter is '${delimiterConfig.escapeChar}');`);
+      // Close the inline load with proper delimiter syntax, and put Verbatim back
+      await file.writeFile(
+        [`\n] (Delimiter is '${delimiterConfig.escapeChar}');`, "", ...VERBATIM_BACK].join("\n")
+      );
     });
   } catch (error) {
     throw new Error(`Qlik Sense inline script export failed: ${error?.message ?? error}`, { cause: error });
