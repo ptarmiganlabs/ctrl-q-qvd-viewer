@@ -25,7 +25,7 @@ import {
 import { chunkRowsFor, openColumnScanner, shownValue } from "./columnScan.mjs";
 import { budgetFor, fileVersion, headerOf } from "./qvdReader.mjs";
 import { describeViewRefusal, memoryLeftOutsideHeap, tryBookHeap } from "./memoryGuard.mjs";
-import { inlineField, inlineLine, oneLine } from "./exporters/qlikInlineExporter.mjs";
+import { inlineField, inlineLine, oneLine, VERBATIM_BACK, VERBATIM_ON } from "./exporters/qlikInlineExporter.mjs";
 
 /**
  * New values a profiling chunk decodes at most. qvdjs decodes a chunk's values in
@@ -298,8 +298,9 @@ export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000
 
 /**
  * A value as a field of the INLINE table, as the Qlik inline export writes one (#160,
- * #250): on one line, a "]" doubled so that it doesn't end the table, and quoted where
- * Qlik would otherwise take quotes away or split it at the delimiter
+ * #250, #253): on one line, a "]" doubled so that it doesn't end the table, and quoted
+ * where Qlik would otherwise take quotes, or blanks at either end, away or split it at the
+ * delimiter
  * @param {*} value - The value
  * @param {string} delimiter - The delimiter
  * @returns {string} The field
@@ -376,6 +377,11 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
 // This script loads value distribution data for analyzed fields
 //\n\n`;
 
+  // Once around every field's load, as the setting is put back after the last (#253)
+  if (profilingResults.length > 0) {
+    script += `${VERBATIM_ON.join("\n")}\n\n`;
+  }
+
   let first = true;
   for (const fieldResult of profilingResults) {
     const { fieldName, totalRows, uniqueValues, distributions, truncated } = fieldResult;
@@ -408,13 +414,18 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
 
     script += `\n\n`;
     script += first ? `Distribution:\n` : `Concatenate (Distribution)\n`;
+    // A value that reads as a number with blanks or tabs at either end, such as " 12", is
+    // loaded as text. Qlik would read it as 12, and shows one text for a number in a field,
+    // the first it loads: every field's 12 could then show as " 12" (#253). The profile has
+    // values as they are shown, so that goes for a number shown with a blank, too, such as
+    // one formatted "12 ". Trim() takes tabs away as well
     script +=
-      `LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty, ` +
+      `LOAD If(NullOrEmpty = 1, Null(), If(Len(Value) > Len(Trim(Value)), Text(Value), Value)) AS Value, ` +
+      `Count, Percentage, NullOrEmpty, ` +
       `${qlikText(fieldName)} AS Field INLINE [\n`;
     first = false;
     script += `Value${d}Count${d}Percentage${d}NullOrEmpty\n`;
 
-    // A value of blanks only is quoted by inlineLine(), as the line would start with them
     for (const dist of exportValues) {
       const escapedValue = escapeQvsValue(dist.value, d);
       script += `${inlineLine([escapedValue, dist.count, dist.percentage, 0], d)}\n`;
@@ -425,6 +436,10 @@ ${maxRows > 0 ? `// Max rows per field: ${maxRows}\n` : ''}//
     }
 
     script += `] (Delimiter is '${delimiterConfig.escapeChar}');\n\n`;
+  }
+
+  if (profilingResults.length > 0) {
+    script += `${VERBATIM_BACK.join("\n")}\n`;
   }
 
   return script;

@@ -310,6 +310,15 @@ function withoutTimestamp(text) {
   return text.replace(/Generated: \S+/g, "Generated: -").replace(/"generated": "[^"]*"/g, '"generated": "-"');
 }
 
+// What a Qlik script sets Verbatim to 1 with before its INLINE table, so that Qlik keeps
+// the blanks at either end of a quoted field, and puts it back with after it (#253)
+const VERBATIM_ON = [
+  "// Verbatim keeps the blanks at either end of the values below. It is put back after them",
+  "LET vCtrlQVerbatim = Verbatim;",
+  "SET Verbatim = 1;",
+];
+const VERBATIM_BACK = ["LET Verbatim = vCtrlQVerbatim;", "LET vCtrlQVerbatim = Null();"];
+
 /**
  * Build rows of values that text formats write in a way of their own: text that YAML
  * writes as a block ending in an empty line, which ends its document with "...", line
@@ -1434,12 +1443,16 @@ suite("Exporter Test Suite", () => {
         "// Rows: 2",
         "// Delimiter: Tab",
         "",
+        ...VERBATIM_ON,
+        "",
         "DataTable:",
         "LOAD * INLINE [",
         "Order Date\t%CustomerKey\tAmount\tActive\tNote",
         '2024-01-02T00:00:00.000Z\tÅ, "quoted" value\t12.5\ttrue\t',
         "2024-01-03T00:00:00.000Z\tÖlstuga\t-3\tfalse\tx",
         "] (Delimiter is '\\t');",
+        "",
+        ...VERBATIM_BACK,
       ].join("\n")
     );
   });
@@ -1590,6 +1603,8 @@ suite("Exporter Test Suite", () => {
           '[draft]]\t"""hi"" there"\tsay "hi"',
           "a]]b\tx\ty",
           "] (Delimiter is '\\t');",
+          "",
+          ...VERBATIM_BACK,
         ].join("\n")
       ),
       text
@@ -1620,13 +1635,14 @@ suite("Exporter Test Suite", () => {
           "Order Date_2,Ship Date,Due Date,Order Date,note",
           "2024-01-02,2024-01-05,2024-01-09,x,two lines",
           "] (Delimiter is ',');",
+          "",
+          ...VERBATIM_BACK,
         ].join("\n")
       ),
       text
     );
   });
 
-  // Qlik still takes a value's blanks at either end away, quoted or not: #253
   test("Qlik inline export - a value or name starting with a single quote is quoted, so Qlik keeps its quotes and the fields after it (#250)", async () => {
     const rows = [
       { "'id'": "'abc'", plain: " 'abc' " },
@@ -1647,6 +1663,8 @@ suite("Exporter Test Suite", () => {
           // A leading quote that isn't also the last character would still run on into it's
           `"'s-Hertogenbosch"|it's`,
           "] (Delimiter is '|');",
+          "",
+          ...VERBATIM_BACK,
         ].join("\n")
       ),
       text
@@ -1668,10 +1686,108 @@ suite("Exporter Test Suite", () => {
 
     assert.ok(
       text.endsWith(
-        ["LOAD * INLINE [", "a\tb", '""\tx', '""\ty', '"  "\tz', "v\t", "] (Delimiter is '\\t');"].join("\n")
+        ["LOAD * INLINE [", "a\tb", '""\tx', '""\ty', '"  "\tz', "v\t", "] (Delimiter is '\\t');", "", ...VERBATIM_BACK].join("\n")
       ),
       text
     );
+  });
+
+  test("Qlik inline export - a value with a blank or a tab at either end is quoted, anywhere on its line, so Qlik keeps them (#253)", async () => {
+    // The last two need no quotes: Qlik takes neither hard spaces nor a blank inside a value away
+    const values = [" a", "a ", "  a  ", "  ", "\ta", "a\t", "\u00a0a\u00a0", "a b"];
+    for (const [delimiter, char, written] of [
+      ["tab", "\t", "\\t"],
+      ["pipe", "|", "|"],
+      ["comma", ",", ","],
+      ["semicolon", ";", ";"],
+    ]) {
+      const text = await exportText(
+        (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, delimiter),
+        values.map((value) => ({ first: value, middle: value, last: value })),
+        "blanks.qvs"
+      );
+      const line = (field) => [field, field, field].join(char);
+
+      assert.ok(
+        text.endsWith(
+          [
+            "LOAD * INLINE [",
+            ["first", "middle", "last"].join(char),
+            line('" a"'),
+            line('"a "'),
+            line('"  a  "'),
+            line('"  "'),
+            line('"\ta"'),
+            line('"a\t"'),
+            line("\u00a0a\u00a0"),
+            line("a b"),
+            `] (Delimiter is '${written}');`,
+            "",
+            ...VERBATIM_BACK,
+          ].join("\n")
+        ),
+        text
+      );
+    }
+  });
+
+  test("Qlik inline export - a value with more than one reason to be quoted is quoted once (#253)", async () => {
+    const rows = [
+      { a: " 'x' ", b: ' "y" ', c: " p|q " },
+      { a: "'x' ", b: " [z] ", c: '"' },
+    ];
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "pipe"),
+      rows,
+      "quoted-once.qvs"
+    );
+
+    assert.ok(
+      text.includes(["", "a|b|c", `" 'x' "|" ""y"" "|" p|q "`, `"'x' "|" [z]] "|""""`, "] (Delimiter is '|');", ""].join("\n")),
+      text
+    );
+  });
+
+  test("Qlik inline export - a line break at the end of a value is a blank there, as one inside it is, and is kept (#253)", async () => {
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "comma"),
+      [{ a: "x\r\n", b: "\nx", c: "x\ny", d: "\n" }],
+      "end-breaks.qvs"
+    );
+
+    assert.ok(text.includes('\na,b,c,d\n"x "," x",x y," "\n] (Delimiter'), text);
+  });
+
+  test("Qlik inline export - names that differ only in blanks at either end stay names of their own (#253)", async () => {
+    // Unquoted, Qlik would load each as id, and refuse the table for a name it has twice
+    const text = await exportText(
+      (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "tab"),
+      [{ " id": 1, id: 2, "id ": 3, "id\n": 4, "  ": 5 }],
+      "blank-names.qvs"
+    );
+
+    assert.ok(text.includes('LOAD * INLINE [\n" id"\tid\t"id "\tid _2\t"  "\n1\t2\t3\t4\t5\n]'), text);
+  });
+
+  test("Qlik inline export - Verbatim is 1 for its table only, and put back after it, whatever the chunks (#253)", async () => {
+    for (const chunkRows of [1, 2, 25]) {
+      const text = await exportText(
+        (data, filePath) => qlikInlineExporter.exportToQlikInline(data, filePath, 0, "tab", { chunkRows }),
+        makeRows(5),
+        "verbatim.qvs"
+      );
+      // Every statement, with the table's rows left out
+      const statements = text.replace(/ INLINE \[[^\]]*\]/, " INLINE []").split("\n").filter((line) => line && !line.startsWith("//"));
+
+      assert.deepStrictEqual(statements, [
+        "LET vCtrlQVerbatim = Verbatim;",
+        "SET Verbatim = 1;",
+        "DataTable:",
+        "LOAD * INLINE [] (Delimiter is '\\t');",
+        "LET Verbatim = vCtrlQVerbatim;",
+        "LET vCtrlQVerbatim = Null();",
+      ]);
+    }
   });
 
   test("SQLite export - rows can be read back", async () => {
@@ -2990,7 +3106,8 @@ suite("Exporter Test Suite", () => {
       }
 
       const script = fs.readFileSync(await exportQvd(awkwardQvd, "qvs"), "utf8").split("\n");
-      const table = script.slice(script.indexOf("LOAD * INLINE [") + 1, script.length - 1);
+      const table = script.slice(script.indexOf("LOAD * INLINE [") + 1, script.indexOf("] (Delimiter is ',');"));
+      assert.strictEqual(table.length, 3);
       // A ] doubled, so it doesn't end the table, and a value with the delimiter quoted, not made a space
       assert.strictEqual(table[0], 'Region,2020,2019,Order Date,%Key,na"me,Size [cm]],Ölstuga,Customer.Name,"x,y",it\'s');
       assert.strictEqual(table[1], 'North,1,2,2024-01-02,k1,q"uote,x]]y,ö,Cust 1,"a,b",bell\u0007');
@@ -3008,6 +3125,14 @@ suite("Exporter Test Suite", () => {
       assert.ok(sql.includes('CREATE TABLE "t" ('));
       assert.ok(!sql.includes("INSERT INTO"));
       assert.ok(!sql.includes("NOT NULL"), "no row says a field holds no nulls");
+      // The Qlik script still puts Verbatim back
+      const script = fs.readFileSync(path.join(outputDir, "empty_qvd-names.qvs"), "utf8");
+      assert.ok(
+        script.endsWith(
+          [...VERBATIM_ON, "", "DataTable:", "LOAD * INLINE [", "Country,Year,Sales", "] (Delimiter is ',');", "", ...VERBATIM_BACK].join("\n")
+        ),
+        script
+      );
     });
 
     test("Parquet writes a QVD with no rows as text fields that can hold nulls", async () => {

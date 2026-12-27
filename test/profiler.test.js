@@ -134,7 +134,7 @@ suite("Profiler Test Suite", () => {
     });
   });
 
-  suite("The profiling QVS script (#160, #250)", () => {
+  suite("The profiling QVS script (#160, #250, #253)", () => {
     /**
      * A field's profiling results, as the QVS script takes them
      * @param {string} fieldName - The field
@@ -152,13 +152,21 @@ suite("Profiler Test Suite", () => {
     });
 
     /**
-     * The script's lines that aren't comments or blank
+     * The script's lines that aren't comments or blank, between those that set Verbatim to
+     * 1 and those that put it back, which are to be its first two and its last two (#253)
      * @param {string} script - The script
      * @returns {Array<string>} The lines
      */
-    const statements = (script) => script.split("\n").filter((line) => line && !line.startsWith("//"));
+    const statements = (script) => {
+      const lines = script.split("\n").filter((line) => line && !line.startsWith("//"));
+      assert.deepStrictEqual(lines.slice(0, 2), ["LET vCtrlQVerbatim = Verbatim;", "SET Verbatim = 1;"]);
+      assert.deepStrictEqual(lines.slice(-2), ["LET Verbatim = vCtrlQVerbatim;", "LET vCtrlQVerbatim = Null();"]);
+      return lines.slice(2, -2);
+    };
 
-    const LOAD = "LOAD If(NullOrEmpty = 1, Null(), Value) AS Value, Count, Percentage, NullOrEmpty,";
+    const LOAD =
+      "LOAD If(NullOrEmpty = 1, Null(), If(Len(Value) > Len(Trim(Value)), Text(Value), Value)) AS Value, " +
+      "Count, Percentage, NullOrEmpty,";
 
     test("Every field's values load into one table, named by a column of their own, quoted as Qlik reads them", () => {
       const script = qvdProfiler.generateQvsScript(
@@ -206,7 +214,6 @@ suite("Profiler Test Suite", () => {
       ]);
     });
 
-    // Qlik still takes a value's blanks at either end away, quoted or not: #253
     test("A value starting with a quote, after blanks or not, is quoted, so Qlik keeps its quotes and the fields after it", () => {
       const values = ["'abc'", " 'abc' ", "'s-Hertogenbosch", "it's", "''", ' "x" ', "a'"];
       const script = qvdProfiler.generateQvsScript(
@@ -225,6 +232,47 @@ suite("Profiler Test Suite", () => {
         `" ""x"" ";1;14.29;0`,
         "a';1;14.29;0",
       ]);
+    });
+
+    test("A value with a blank or a tab at either end is quoted once, with every delimiter, so Qlik keeps them (#253)", () => {
+      // The last two need no quotes: Qlik takes neither hard spaces nor a blank inside a value away
+      const values = [" a", "a ", "  a  ", " ", "\ta", "a\t", " [b] ", "a\n", "\u00a0a\u00a0", "a b"];
+      const written = ['" a"', '"a "', '"  a  "', '" "', '"\ta"', '"a\t"', '" [b]] "', '"a "', "\u00a0a\u00a0", "a b"];
+      for (const [delimiter, char] of [["tab", "\t"], ["pipe", "|"], ["comma", ","], ["semicolon", ";"]]) {
+        const script = qvdProfiler.generateQvsScript(
+          [field("v", values.map((value) => ({ value, count: 1, percentage: "10.00" })))],
+          "test.qvd",
+          { delimiter }
+        );
+
+        assert.deepStrictEqual(
+          statements(script).slice(3, -1),
+          written.map((value) => [value, "1", "10.00", "0"].join(char)),
+          delimiter
+        );
+      }
+    });
+
+    test("Verbatim is set once before the first field's values and put back once after the last's, and not without any (#253)", () => {
+      const value = { value: " a", count: 3, percentage: "100.00" };
+      const script = qvdProfiler.generateQvsScript([field(" x ", [value]), field("y", [value])], "test.qvd", { delimiter: "comma" });
+
+      assert.deepStrictEqual(statements(script), [
+        "Distribution:",
+        // A literal keeps the blanks of the field's name
+        `${LOAD} ' x ' AS Field INLINE [`,
+        "Value,Count,Percentage,NullOrEmpty",
+        '" a",3,100.00,0',
+        "] (Delimiter is ',');",
+        "Concatenate (Distribution)",
+        `${LOAD} 'y' AS Field INLINE [`,
+        "Value,Count,Percentage,NullOrEmpty",
+        '" a",3,100.00,0',
+        "] (Delimiter is ',');",
+      ]);
+      assert.strictEqual(script.split("Verbatim = ").length - 1, 4, script);
+
+      assert.ok(!qvdProfiler.generateQvsScript([], "test.qvd").includes("Verbatim"));
     });
 
     test("A value of blanks only is quoted, so its line doesn't start with blanks and a tab Qlik would take away", () => {
