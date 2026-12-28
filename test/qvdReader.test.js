@@ -47,6 +47,50 @@ async function readTestData(name, maxRows = 0, options = {}) {
   return result.data;
 }
 
+/**
+ * Run a check on a QVD that lies directly in the root of the temp directory's drive
+ * Skips the test for an account that may not write there. An administrator on Windows
+ * may, as CI's account is, and so may root on Linux.
+ * @param {object} context - The test's context, to skip it with
+ * @param {function(string): Promise<void>} check - Given the file's path
+ * @returns {Promise<void>}
+ */
+async function withQvdInRoot(context, check) {
+  const { root } = path.parse(os.tmpdir());
+  const filePath = path.join(root, `qvd-viewer-test-${process.pid}-${Date.now()}.qvd`);
+  try {
+    fs.copyFileSync(path.join(testData, "lego", "colors.qvd"), filePath, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (["EACCES", "EPERM", "EROFS"].includes(error.code)) {
+      context.skip();
+    }
+    throw error;
+  }
+  try {
+    await check(filePath);
+  } finally {
+    fs.rmSync(filePath, { force: true });
+  }
+}
+
+/**
+ * Check that a QVD in a root, a copy of lego/colors.qvd, reads in each way the viewer reads one
+ * @param {string} filePath - The copy's path
+ * @returns {Promise<void>}
+ */
+async function assertReadsFromRoot(filePath) {
+  // The directory the reader lets qvdjs read in: a root, or this would test nothing
+  const directory = path.dirname(await fs.promises.realpath(filePath));
+  assert.strictEqual(directory, path.parse(directory).root, `${directory} is not a root`);
+
+  const reader = new QvdReader();
+  const result = await reader.read(filePath, 0);
+  assert.strictEqual(result.error, null);
+  assert.deepStrictEqual(result.data, await readTestData("lego/colors.qvd"));
+  assert.strictEqual(await reader.rowCount(filePath), result.data.length);
+  assert.deepStrictEqual((await reader.readHeader(filePath)).columns, result.columns);
+}
+
 suite("QVD Reader Test Suite", () => {
   suiteSetup(async () => {
     QvdReader = await require("../src/qvdReader.cjs");
@@ -398,6 +442,52 @@ suite("QVD Reader Test Suite", () => {
         [new CalendarDate(Date.UTC(2016, 0, 13)), new CalendarDate(Date.UTC(2016, 0, 14))],
       ]
     );
+  });
+
+  // qvdjs 0.6.2 took every file in the root of a drive or share for one outside it, and
+  // refused it as path traversal (#166). It did so before it looked for the file, so a
+  // file that isn't there shows the difference, whatever the account may write.
+  test("Reader - a file in the root of a drive is looked for, not refused", async () => {
+    const { root } = path.parse(os.tmpdir());
+    const missing = path.join(root, `qvd-viewer-test-missing-${process.pid}.qvd`);
+    const reader = new QvdReader();
+
+    const result = await reader.read(missing);
+
+    assert.strictEqual(result.errorCode, "ENOENT", result.error);
+    const notFound = (error) => error.context?.code === "ENOENT";
+    await assert.rejects(reader.rowCount(missing), notFound);
+    await assert.rejects(reader.readHeader(missing), notFound);
+  });
+
+  test("Reader - a QVD in the root of a drive opens", async function () {
+    await withQvdInRoot(this, assertReadsFromRoot);
+  });
+
+  test("Reader - a QVD in the root of a share opens", async function () {
+    if (process.platform !== "win32") {
+      this.skip();
+    }
+    await withQvdInRoot(this, async (filePath) => {
+      // The share Windows makes of each drive for administrators, such as \\localhost\C$
+      const share = `\\\\localhost\\${filePath[0]}$\\${path.basename(filePath)}`;
+      // VS Code reads from a server only once the user has allowed it
+      const allowed = process.uncHostAllowlist;
+      const added = allowed && !allowed.has("localhost");
+      if (added) {
+        allowed.add("localhost");
+      }
+      try {
+        if (!fs.existsSync(share)) {
+          this.skip();
+        }
+        await assertReadsFromRoot(share);
+      } finally {
+        if (added) {
+          allowed.delete("localhost");
+        }
+      }
+    });
   });
 
   test("Reader - finding a read's dates is given up between chunks", async () => {
