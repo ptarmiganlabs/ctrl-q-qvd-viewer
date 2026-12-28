@@ -430,6 +430,9 @@ export async function openQvdSource(
           await onChunk?.({ rows: rowsOfChunk.length, chars });
           chunk = [];
           chars = 0;
+          await nextTurn(signal);
+          // Given up while it held, it mustn't write the last chunk and be done
+          signal?.throwIfAborted();
           return rowsOfChunk;
         };
         onProgress?.({ pass: "rows", rows: 0, totalRows: length });
@@ -462,6 +465,8 @@ export async function openQvdSource(
         if (chunk.length > 0) {
           yield await done();
         }
+        // The exporter may have held for a page after the last chunk, and been given up
+        signal?.throwIfAborted();
         await unchanged();
       },
       first(rowCount) {
