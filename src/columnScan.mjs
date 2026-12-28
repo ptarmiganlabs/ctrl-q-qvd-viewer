@@ -1,5 +1,6 @@
 import { QvdDataFrame, QvdDual } from "qvdjs";
 import { toCellValue } from "./cellValue.mjs";
+import { pagesFirst } from "./pagesFirst.mjs";
 
 /**
  * Every row of one field of a QVD, a chunk at a time, for whole-file search and sort
@@ -106,6 +107,46 @@ export function pageRowsFor(fields, totalRows, freshValues = FRESH_VALUES_PER_CH
 }
 
 /**
+ * New values one of a page's calls decodes, about, before the next takes the rest
+ */
+export const CALL_VALUES = 50_000;
+
+/**
+ * The calls that read a page's fields: as many as fit in one by the new values they are
+ * expected to give, and a field that gives more in a call of its own
+ * qvdjs reads a call's fields one after another, and other work can't go ahead of a call
+ * that is under way, so a page read in one call would keep the Data tab's pages waiting
+ * for all of its fields. Fewer rows a call wouldn't do: a field's values are read in
+ * stretches of the file, which the next call would read again. A call opens the file and
+ * reads its header and the page's records again, so there are as many calls as there are
+ * values to decode, however many fields there are: a field whose values the open file
+ * holds already never takes a call more.
+ * @param {Array<{name: string, unseen: number, newPerRow?: number}>} fields - The fields:
+ *   how many of their distinct values the open file doesn't hold yet, and how many new
+ *   ones a row of the field's last page gave, if it has had one
+ * @param {number} rows - Rows the page holds
+ * @param {number} [callValues] - New values a call decodes, CALL_VALUES unless a test says otherwise
+ * @returns {Array<Array<string>>} Each call's field names, in the order of the fields
+ */
+export function callsFor(fields, rows, callValues = CALL_VALUES) {
+  const calls = [[]];
+  let room = callValues;
+  for (const { name, unseen, newPerRow = 1 } of fields) {
+    // A row gives one new value at most. After a field's first page, expect about as many
+    // as the page before gave: every row's in a field of keys, but only a few where like
+    // rows are together, as in a table in date order, or where the unseen values are rare
+    const values = Math.min(unseen, rows * newPerRow);
+    if (values > room && calls.at(-1).length > 0) {
+      calls.push([]);
+      room = callValues;
+    }
+    calls.at(-1).push(name);
+    room = Math.max(0, room - values);
+  }
+  return calls;
+}
+
+/**
  * The value a cell shows in the viewer's grid: a dual's text, and text that is a
  * plain number as that number, as toCellValue() makes it
  * @param {*} value - The value, as qvdjs reads it with duals: "both"
@@ -178,19 +219,21 @@ export async function scanColumn({ filePath, allowedDir, heldBytes, ...scan }) {
  *   scan(): scans a field, taking scanColumn()'s options but filePath, allowedDir and
  *   heldBytes. scanFields(): scans several fields' rows from..to together, taking
  *   fields, a list of {name, symbols}; from, the first row, 0 unless said; to, the
- *   row after the last; chunkRows; onChunk, given {columns, offset} with each field's
- *   {codes, symbols} as scan() gives them, in the order of fields; onRows, told the
- *   rows scanned so far; signal; and beforeOpen, awaited before the file is opened,
- *   first or afresh. pages(): the same pages as an async iterable of {columns,
- *   offset}, taking scanFields()'s options but onChunk and onRows, and freshCodes:
- *   whether each column also gives fresh, the codes seen first in its page since the
- *   file was opened, which it then opens afresh to begin with. reopened: times the
- *   file was opened afresh so far. close(): closes the file, once every scan is done
+ *   row after the last; chunkRows; callValues, as callsFor() takes it; onChunk, given
+ *   {columns, offset} with each field's {codes, symbols} as scan() gives them, in the
+ *   order of fields; onRows, told the rows scanned so far; signal; and beforeOpen,
+ *   awaited before the file is opened, first or afresh. pages(): the same pages as an
+ *   async iterable of {columns, offset}, taking scanFields()'s options but onChunk and
+ *   onRows, and freshCodes: whether each column also gives fresh, the codes seen first
+ *   in its page since the file was opened, which it then opens afresh to begin with.
+ *   reopened: times the file was opened afresh so far. close(): closes the file, once
+ *   every scan is done
  */
 export function openColumnScanner({ filePath, allowedDir, heldBytes = SCAN_HELD_BYTES }) {
   let file = null;
   let held = 0;
-  // Each field's codes whose values the open file holds already, as far as the scans have seen
+  // Each field's codes whose values the open file holds already, as far as the scans have
+  // seen, how many of its values are left, and how many new ones a row its last page gave
   let seenByField = new Map();
   let busy = false;
   // Times the file was opened afresh, over every scan
@@ -217,7 +260,7 @@ export function openColumnScanner({ filePath, allowedDir, heldBytes = SCAN_HELD_
    * @param {object} options - As pages() of the scanner takes them
    * @returns {AsyncGenerator<{columns: Array<{codes: Int32Array, symbols: ReadonlyArray<*>, fresh?: Array<number>}>, offset: number}>} The pages
    */
-  async function* pages({ fields, from = 0, to, signal, chunkRows, beforeOpen, freshCodes = false }) {
+  async function* pages({ fields, from = 0, to, signal, chunkRows, callValues = CALL_VALUES, beforeOpen, freshCodes = false }) {
     if (busy) {
       throw new Error("A scan of this file is already running");
     }
@@ -242,37 +285,45 @@ export function openColumnScanner({ filePath, allowedDir, heldBytes = SCAN_HELD_
         const seens = fields.map(({ name, symbols }) => {
           let seen = seenByField.get(name);
           if (!seen) {
-            seen = new Uint8Array(Math.max(0, symbols));
+            seen = { codes: new Uint8Array(Math.max(0, symbols)), unseen: Math.max(0, symbols) };
             seenByField.set(name, seen);
           }
           return seen;
         });
-        const table = await file.columns({
-          fields: fields.map(({ name }) => name),
-          offset,
-          limit: Math.min(chunkRows, to - offset),
-          signal,
-        });
+        const limit = Math.min(chunkRows, to - offset);
+        const read = new Map();
+        const unread = fields.map(({ name }, index) => ({ name, unseen: seens[index].unseen, newPerRow: seens[index].newPerRow }));
+        for (const names of callsFor(unread, limit, callValues)) {
+          if (read.size > 0) {
+            await pagesFirst.nextTurn(signal);
+            signal?.throwIfAborted();
+          }
+          const table = await file.columns({ fields: names, offset, limit, signal });
+          names.forEach((name) => read.set(name, table.column(name)));
+        }
         const columns = fields.map(({ name }, index) => {
-          const column = table.column(name);
+          const column = read.get(name);
           const codes = column.codes;
           const values = column.symbols;
           const seen = seens[index];
           const fresh = freshCodes ? [] : null;
+          const unseenBefore = seen.unseen;
           for (let i = 0; i < codes.length; i++) {
             const code = codes[i];
-            if (code >= 0 && code < seen.length && seen[code] === 0) {
-              seen[code] = 1;
+            if (code >= 0 && code < seen.codes.length && seen.codes[code] === 0) {
+              seen.codes[code] = 1;
+              seen.unseen--;
               held += heldBytesOf(values[code]);
               fresh?.push(code);
             }
           }
+          seen.newPerRow = (unseenBefore - seen.unseen) / Math.max(1, codes.length);
           return fresh ? { codes, symbols: values, fresh } : { codes, symbols: values };
         });
         // A page may be taken a slice at a time: the arrays are reused for the next
         yield { columns, offset };
         // Other extensions run between pages
-        await new Promise((resolve) => setImmediate(resolve));
+        await pagesFirst.nextTurn(signal);
       }
       signal?.throwIfAborted();
     } catch (error) {

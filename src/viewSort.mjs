@@ -1,6 +1,7 @@
 import { QvdDual } from "qvdjs";
 import { scanColumn, shownValue } from "./columnScan.mjs";
 import { isBlank } from "./cellValue.mjs";
+import { pagesFirst } from "./pagesFirst.mjs";
 
 /**
  * Whole-file sort for the viewer's grid: the rows of a QVD in the order of one field
@@ -104,7 +105,7 @@ export async function mergeSort(items, compare, signal, onFraction) {
       work += end - start;
       if (work >= COMPARISONS_PER_YIELD) {
         work = 0;
-        await new Promise((resolve) => setImmediate(resolve));
+        await pagesFirst.nextTurn(signal);
         signal?.throwIfAborted();
         onFraction?.((pass + end / n) / passes);
       }

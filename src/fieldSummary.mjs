@@ -490,7 +490,7 @@ export class FieldSummarizer {
       if (step.done) {
         return step.value;
       }
-      await nextTurn();
+      await nextTurn(signal);
       signal?.throwIfAborted();
     }
   }
@@ -561,7 +561,7 @@ export class FieldSummarizer {
   async takeAsync(codes, symbols, signal) {
     const steps = this.#takeSteps(codes, symbols);
     while (!steps.next().done) {
-      await nextTurn();
+      await nextTurn(signal);
       signal?.throwIfAborted();
     }
   }

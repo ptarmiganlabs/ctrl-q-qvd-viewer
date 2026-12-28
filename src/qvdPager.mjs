@@ -12,6 +12,7 @@ import {
   tryBookHeap,
 } from "./memoryGuard.mjs";
 import { SCAN_PEAK_BYTES } from "./columnScan.mjs";
+import { pagesFirst } from "./pagesFirst.mjs";
 import { searchHeapBytes, searchRows } from "./viewSearch.mjs";
 import { sortHeapBytes, sortRows } from "./viewSort.mjs";
 
@@ -202,11 +203,13 @@ function pageRefusal({ offset, rows, totalRows, neededBytes, leftBytes, othersHo
 export async function openPager(filePath, { signal, heldBytes = HELD_BYTES, locale } = {}) {
   // As QvdReader.read() does: qvdjs resolves links before it checks the file is in
   // the directory it may read, so that directory is the real path's
-  const realFilePath = await realpath(filePath).catch(() => filePath);
-  const allowedDir = dirname(realFilePath);
-  const header = await headerOf(filePath, realFilePath, allowedDir, signal);
-  const budget = await budgetFor(filePath, allowedDir, header, signal);
-  return new Pager({ filePath, realFilePath, allowedDir, header, budget, heldBytes, locale });
+  return await pagesFirst.first(async () => {
+    const realFilePath = await realpath(filePath).catch(() => filePath);
+    const allowedDir = dirname(realFilePath);
+    const header = await headerOf(filePath, realFilePath, allowedDir, signal);
+    const budget = await budgetFor(filePath, allowedDir, header, signal);
+    return new Pager({ filePath, realFilePath, allowedDir, header, budget, heldBytes, locale });
+  }, signal);
 }
 
 /**
@@ -327,9 +330,10 @@ export class Pager {
     if (view.key !== this.#view.key) {
       await readLanes.large.run(() => this.#inTurn(() => this.#makeView(view, signal, onProgress)), { signal });
     }
-    return await readLanes.small.run(() => this.#inTurn(() => this.#pageNow(offset, limit, signal, onProgress)), {
-      signal,
-    });
+    // Jobs hold for the page from its turn on: until then it waits for the pager's work
+    // before it, which may be a search or a sort, and those are jobs that hold for pages
+    const page = () => pagesFirst.first(() => this.#pageNow(offset, limit, signal, onProgress), signal);
+    return await readLanes.small.run(() => this.#inTurn(page), { signal });
   }
 
   /**

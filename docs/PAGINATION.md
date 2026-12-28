@@ -20,6 +20,19 @@ qvdjs keeps the values a page decodes, for later pages, until the file is closed
 - **Opens the file afresh** once the open copy holds more than 128 MiB, which lets go of those values.
 - **Runs in the read queue's small lane,** one page at a time in the extension host, beside at most one large read, which leaves 128 MiB for it.
 
+## Pages beside an export, profiling, a search or a sort
+
+A page and a long job share the extension host's one thread. A page is small, but it is made of thousands of short reads of the file, one after another, and a job would run a chunk of its own work between many of them. So jobs let pages go first (`src/pagesFirst.mjs`):
+
+- **A job holds while a page is under way.** Each job looks between its chunks, with `pagesFirst.nextTurn()` or the memory guard's `nextTurn()`, and goes on once the page is done, has failed or is given up. A page counts as under way from its turn on its own pager, not while it waits for that pager's search or sort. Opening a file holds jobs too, for its header and its first page.
+- **A hold lasts at most 3 seconds,** which is enough for a large file's first page. A page that takes longer goes on beside the job, as the two take turns. It doesn't hold a job again, unless it started while the job was held already: then it may once more, for 3 seconds at most. So a page of a file on a share that has stopped answering costs a job 3 seconds, or less than 6.
+- **After a hold, a job runs for at least as long as it was held,** whatever pages are asked for. However many editors page without a pause, holds take at most half of a job's time.
+- **What a page still waits for** is the chunk under way. The longest are the calls in which qvdjs reads a chunk's values, which can't be held from outside. So a chunk's fields are read in several calls (`callsFor()` in `src/columnScan.mjs`), each of about 50,000 values the open file doesn't hold yet, and a field with more new values than that in a call of its own. The number of calls follows the values to read, not the number of fields, as each call opens the file and reads the chunk's rows again.
+
+Whatever serves a page must take its own turns with `eventLoopTurn()`. With `nextTurn()` it would hold for itself.
+
+`scripts/measure-pages.mjs` measures how long pages take beside a job, and what they cost it.
+
 ## Answers other than rows
 
 | Message | When |
@@ -63,4 +76,4 @@ An export reads the file the same way, a chunk of rows at a time, and writes eac
 - **Parquet's row groups:** a Parquet file is written a row group at a time, of up to 100,000 rows, and the group being filled is held beside the chunk. A QVD with many fields or much text gets smaller groups, but never fewer than 4,096 rows in one, except the last. The export is priced with groups of 4,096 rows, as much text can close any group that early, and nothing is booked for what full groups need beyond that, at most some 62 MiB. With each chunk the export looks whether there is room for it, and where there isn't, it writes the group it holds and goes on with groups of 4,096 rows. So larger groups never get an export or another read refused.
 - **Turns:** the census and the export run in the read queue's large lane, so they wait for a search, a sort or profiling, and those wait for them. The lane is let go between the census and the time zone question.
 - **Files:** every format writes to a temporary file next to the destination, which replaces it once it is whole. An export that fails, or a file rewritten while it is exported, leaves the destination as it was.
-- **Progress and Cancel:** an export or profiling run shows a notification as soon as it starts to read, or to wait for its turn to, with what pass it is on and the rows read, at most ten updates a second, and a Cancel button (`src/editorJobs.mjs`). Cancel gives the job up as closing the editor does, through the same signal: it stops at its next chunk, and an export's temporary file is removed. An editor runs one such job at a time, and tells its page with `jobState {busy}`, which greys out the Export and Run Profiling buttons. The page asks for it with `{command: "jobState"}` when it loads.
+- **Progress and Cancel:** an export or profiling run shows a notification as soon as it starts to read, or to wait for its turn to, with what pass it is on and the rows read, at most ten updates a second, and a Cancel button (`src/editorJobs.mjs`). Cancel gives the job up as closing the editor does, through the same signal: it stops at its next chunk, and an export's temporary file is removed. While the job holds for a page, its progress stands still, and in an exporter Cancel may wait for that page, 3 seconds at most. An editor runs one such job at a time, and tells its page with `jobState {busy}`, which greys out the Export and Run Profiling buttons. The page asks for it with `{command: "jobState"}` when it loads.

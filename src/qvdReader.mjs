@@ -2,6 +2,7 @@ import { QvdDataFrame, QvdDual } from 'qvdjs';
 import { realpath, stat } from 'fs/promises';
 import { dirname } from 'path';
 import { createReadQueue } from './readQueue.mjs';
+import { eventLoopTurn, pagesFirst } from './pagesFirst.mjs';
 import { toCellValue } from './cellValue.mjs';
 import { findDateColumns } from './qvdDates.mjs';
 import {
@@ -19,7 +20,6 @@ import {
   knownBudget,
   memoryRefusalOf,
   memorySafetyFactorFor,
-  nextTurn,
   pricingOfRefusal,
   rememberBudget,
   textShares,
@@ -100,7 +100,7 @@ export async function toRowObjects(rows, columns, signal, dates = null) {
     );
     rows[i] = undefined;
     if ((i + 1) % rowsPerChunk === 0 && i + 1 < rows.length) {
-      await nextTurn();
+      await eventLoopTurn();
       signal?.throwIfAborted();
     }
   }
@@ -538,9 +538,11 @@ class QvdReader {
    * @throws {Error} What reading the header throws
    */
   async readHeader(filePath, { signal } = {}) {
-    const realFilePath = await realpath(filePath).catch(() => filePath);
-    // A read that failed has just read it, and kept it unless the file has changed since
-    const header = await headerOf(filePath, realFilePath, dirname(realFilePath), signal);
+    const header = await pagesFirst.first(async () => {
+      const realFilePath = await realpath(filePath).catch(() => filePath);
+      // A read that failed has just read it, and kept it unless the file has changed since
+      return await headerOf(filePath, realFilePath, dirname(realFilePath), signal);
+    }, signal);
     // A copy, so that a caller can't change the one kept
     const { metadata, columns } = structuredClone(header.view);
     return { metadata, columns, totalRows: metadata.noOfRecords, key: header.key };

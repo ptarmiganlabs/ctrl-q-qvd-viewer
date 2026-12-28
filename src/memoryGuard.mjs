@@ -1,4 +1,5 @@
 import os from "os";
+import { pagesFirst } from "./pagesFirst.mjs";
 
 /**
  * Keeps QVD reads, and what their callers do with the rows, inside the
@@ -85,11 +86,13 @@ const SAMPLED_ROWS = 1000;
 export const CELLS_PER_YIELD = 1000000;
 
 /**
- * Give the event loop a turn, as work over every row does between its slices
- * @returns {Promise<void>} Resolves on the next turn
+ * Give the event loop a turn, as work over every row does between its slices, and hold
+ * while a page of the Data tab is under way
+ * @param {AbortSignal} [signal] - Ends the hold, as the work is given up
+ * @returns {Promise<void>} Resolves on the next turn, or once the page is done
  */
-export function nextTurn() {
-  return new Promise((resolve) => setImmediate(resolve));
+export function nextTurn(signal) {
+  return pagesFirst.nextTurn(signal);
 }
 
 // Heap booked by rows callers still hold
