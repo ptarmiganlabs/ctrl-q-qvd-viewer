@@ -4,6 +4,18 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.6.8](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.7...v1.6.8) (2026-12-28)
+
+
+### Bug Fixes
+
+* **data-tab:** keep paging quick while an export, profiling, a search or a sort runs ([6ee32f2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/6ee32f2f9c0ab7e6dc2d91d9a9e937c4b663882c)), refs [#246](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/246)
+
+
+### Tests
+
+* **reader:** check that a QVD in the root of a drive or share opens ([9d1f94c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9d1f94cb9e1522d43657954d98691cc8d34fb935)), refs [#166](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/166)
+
 ## [1.6.7](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.6...v1.6.7) (2026-12-27)
 
 
