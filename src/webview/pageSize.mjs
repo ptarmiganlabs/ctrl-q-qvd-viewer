@@ -1,5 +1,6 @@
 /**
- * How many rows a page of the Data tab's grid shows when a file opens
+ * How many rows a page of the Data tab's grid shows, until the user picks another size
+ * below the grid
  */
 
 // The settings' section, and the setting in it
@@ -53,4 +54,16 @@ export function pageSize(vscode) {
  */
 export function pageSizesOffered(size) {
   return [...new Set([...PAGE_SIZES, size])].sort((a, b) => a - b);
+}
+
+/**
+ * The message that tells an open page the setting as it is now
+ * The page is made with the setting as it was, and leaves alone a size it has already,
+ * and one the user picked.
+ * @param {object} vscode - The VS Code API
+ * @returns {{command: string, size: number, sizes: Array<number>}} The message
+ */
+export function pageSizeMessage(vscode) {
+  const size = pageSize(vscode);
+  return { command: "pageSize", size, sizes: pageSizesOffered(size) };
 }

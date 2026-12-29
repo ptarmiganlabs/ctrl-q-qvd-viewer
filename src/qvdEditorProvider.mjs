@@ -5,7 +5,10 @@ import { getErrorHtml } from "./webview/templates/errorTemplate.mjs";
 import { getHtmlForWebview } from "./webview/templates/mainTemplate.mjs";
 import { setupMessageHandler } from "./webview/messageHandler.mjs";
 import { createPageServer } from "./webview/pageServer.mjs";
-import { pageSize } from "./webview/pageSize.mjs";
+import { isLockedCode } from "./fileWatch.mjs";
+import { createFileFollower } from "./webview/fileFollower.mjs";
+import { checkedKeptView } from "./webview/keptView.mjs";
+import { PAGE_SIZE_SETTING, pageSize, pageSizeMessage } from "./webview/pageSize.mjs";
 import { describeReadFailure, describeViewerFailure } from "./webview/readFailure.mjs";
 import logger from "./logger.mjs";
 
@@ -33,6 +36,8 @@ class QvdEditorProvider {
   constructor(context) {
     this.context = context;
     this.qvdReader = new QvdReader();
+    // The editors open: each one's panel, and its follower if it has one
+    this.editors = new Set();
   }
 
   /**
@@ -61,6 +66,24 @@ class QvdEditorProvider {
     // This editor's reads are given up once it is closed, queued or running,
     // so they neither hold up other editors' reads nor run for nothing
     const closed = new AbortController();
+    const show = (options = {}) =>
+      this.updateWebview(filePath, webviewPanel.webview, { ...options, signal: closed.signal, follower });
+    // Tells the page when its file changes on disk. Only a file on disk is followed: the
+    // path of another kind of URI, such as a file's older Git revision, isn't what it shows.
+    const follower =
+      document.uri.scheme === "file"
+        ? createFileFollower({
+            vscode,
+            filePath,
+            webviewPanel,
+            signal: closed.signal,
+            showFile: show,
+            onDiffers: () =>
+              pages.reset().catch((error) => logger.error(`Closing the old ${filePath} failed:`, error)),
+            // It may still be the file shown: a search that runs goes on, and its copy closes after it
+            onLocked: () => pages.rest().catch((error) => logger.error(`Resting ${filePath} failed:`, error)),
+          })
+        : null;
     // The Data tab's pages, from one open copy of the file, closed with the editor
     const pages = createPageServer({
       filePath,
@@ -68,16 +91,39 @@ class QvdEditorProvider {
       signal: closed.signal,
       // Text sorts as the language VS Code shows
       locale: vscode.env.language,
-      onFileChanged: () => this.updateWebview(filePath, webviewPanel.webview, { signal: closed.signal }),
+      follower,
+      onFileChanged: show,
+    });
+    const editor = { webviewPanel, follower };
+    this.editors.add(editor);
+    // VS Code drops what is posted to a tab that isn't shown: it is told once it is
+    const tellPageSize = () => {
+      if (!closed.signal.aborted && webviewPanel.visible !== false) {
+        Promise.resolve(webviewPanel.webview.postMessage(pageSizeMessage(vscode))).catch(() => {});
+      }
+    };
+    const settings = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration(PAGE_SIZE_SETTING)) {
+        tellPageSize();
+      }
     });
     webviewPanel.onDidDispose(() => {
       closed.abort();
+      this.editors.delete(editor);
+      follower?.dispose();
+      settings.dispose();
       pages.close().catch((error) => logger.error(`Closing ${filePath} failed:`, error));
     });
-    // A tab that isn't shown lets go of what its open file holds, for other tabs,
-    // exports and profiling; its next page opens the file again
     webviewPanel.onDidChangeViewState?.(() => {
-      if (!webviewPanel.visible && !closed.signal.aborted) {
+      if (closed.signal.aborted) {
+        return;
+      }
+      follower?.visible(webviewPanel.visible);
+      if (webviewPanel.visible) {
+        tellPageSize();
+      } else {
+        // A tab that isn't shown lets go of what its open file holds, for other tabs,
+        // exports and profiling; its next page opens the file again
         pages.rest().catch((error) => logger.error(`Resting ${filePath} failed:`, error));
       }
     });
@@ -102,14 +148,15 @@ class QvdEditorProvider {
         filePath,
         this.qvdReader,
         this.context,
-        this.updateWebview.bind(this),
+        () => show(),
         pages,
-        closed.signal
+        closed.signal,
+        follower
       );
       listening = true;
 
       // The file's header now; the Data tab asks for its rows a page at a time
-      await this.updateWebview(filePath, webviewPanel.webview, { signal: closed.signal });
+      await show();
     } catch (error) {
       if (closed.signal.aborted) {
         // The editor was closed: there is no page to show the error on
@@ -126,6 +173,23 @@ class QvdEditorProvider {
   }
 
   /**
+   * Show the file as it is now in the editor the user is in, as the Refresh command asks
+   * @returns {Promise<void>} Resolves once it is asked for, or the user is told why it can't be
+   */
+  async refreshActive() {
+    const editor = [...this.editors].find(({ webviewPanel }) => webviewPanel.active);
+    if (!editor) {
+      vscode.window.showInformationMessage("Open a QVD in Ctrl-Q QVD Viewer first, then refresh it.");
+    } else if (!editor.follower) {
+      vscode.window.showInformationMessage(
+        "This editor doesn't show a file on disk, such as when it shows an older version from source control, so there is nothing to refresh."
+      );
+    } else {
+      await editor.follower.refreshAsked();
+    }
+  }
+
+  /**
    * Show the file: its header in every tab, and the Data tab's grid, which then
    * asks for its rows a page at a time
    * The header reads in milliseconds whatever the file's size, and not at all when
@@ -133,11 +197,23 @@ class QvdEditorProvider {
    * the file's failure, and the error page says why.
    * @param {string} filePath - The QVD file path
    * @param {object} webview - The webview to fill
-   * @param {{signal?: AbortSignal}} [options] - signal: aborted once the editor is closed
+   * @param {object} [options]
+   * @param {AbortSignal} [options.signal] - Aborted once the editor is closed
+   * @param {import('./webview/fileFollower.mjs').FileFollower|null} [options.follower] -
+   *   Follows the file, and is told which version of it the page shows
+   * @param {object} [options.keep] - What the page shown now holds, to put back on the new one
+   * @param {string} [options.onlyVersion] - Show this version of the file or none: the page
+   *   stays as it is, and the follower looks again, when the file is another one by now
    * @returns {Promise<void>} Resolves once the page is set, or there is none to set
    */
-  async updateWebview(filePath, webview, { signal } = {}) {
+  async updateWebview(filePath, webview, { signal, follower, keep, onlyVersion } = {}) {
     const start = performance.now();
+    // Before the header is read, so that a file written while it is read is found changed
+    const version = await follower?.version();
+    if (signal?.aborted) {
+      logger.log(`Editor closed before the header of ${filePath} was read`);
+      return;
+    }
     let header;
     try {
       header = await this.qvdReader.readHeader(filePath, { signal });
@@ -153,11 +229,24 @@ class QvdEditorProvider {
         reason: facts.errorReason,
         code: facts.errorCode,
       });
+      if (onlyVersion) {
+        // A file that is being written again leaves the page as it is. One that stays the
+        // version told of fails every time, so the page says why.
+        const changing = isLockedCode(facts.errorCode) || (await follower.version()) !== onlyVersion;
+        if (signal?.aborted) {
+          return;
+        }
+        if (changing) {
+          follower.startOver();
+          return;
+        }
+      }
       // The file's failure, or the viewer's own while it read the header
       const failure = isReadError(error)
         ? describeReadFailure(failedRead(error), { filePath })
         : describeViewerFailure(error, { filePath });
       this.showPage(webview, () => getErrorHtml(failure), filePath, signal);
+      follower?.shown(version, { failed: true });
       return;
     }
 
@@ -166,12 +255,33 @@ class QvdEditorProvider {
     if (signal?.aborted) {
       return;
     }
-    this.showPage(
+    if (onlyVersion && header.key !== onlyVersion) {
+      logger.log(`${filePath} changed again before it was shown`);
+      follower.startOver();
+      return;
+    }
+    // The page and the follower go by one version, also when the header came without one, as
+    // when the file couldn't be looked at just then: the page would never get its rows
+    const key = header.key ?? version ?? null;
+    const made = this.showPage(
       webview,
-      () => getHtmlForWebview({ ...header, fileSize, pageSize: pageSize(vscode) }, webview, this.context),
+      () =>
+        getHtmlForWebview(
+          {
+            ...header,
+            key,
+            fileSize,
+            pageSize: pageSize(vscode),
+            canRefresh: Boolean(follower),
+            kept: checkedKeptView(keep, header.columns),
+          },
+          webview,
+          this.context
+        ),
       filePath,
       signal
     );
+    follower?.shown(key, { failed: !made });
     logger.log(
       `⏱️ [TIMING] Header page for ${filePath}: ${(performance.now() - start).toFixed(0)}ms, ` +
         `${header.totalRows.toLocaleString()} rows`
@@ -184,15 +294,17 @@ class QvdEditorProvider {
    * @param {function(): string} makePage - Makes the page's HTML
    * @param {string} filePath - The QVD file path
    * @param {AbortSignal} [signal] - Aborted once the editor is closed
+   * @returns {boolean} Whether the page is the one made, not the error page
    */
   showPage(webview, makePage, filePath, signal) {
     try {
       webview.html = makePage();
+      return true;
     } catch (error) {
       if (signal?.aborted) {
         // The editor is closed: there is no page left to show anything on
         logger.log(`Editor closed while showing ${filePath}: ${error?.message ?? error}`);
-        return;
+        return false;
       }
       logger.error(`Exception while showing QVD file: ${filePath}`, error);
       try {
@@ -200,6 +312,7 @@ class QvdEditorProvider {
       } catch (pageError) {
         logger.error(`The error page for ${filePath} couldn't be shown either:`, pageError);
       }
+      return false;
     }
   }
 }

@@ -7,6 +7,7 @@ import {
   getHistogramViewJs,
   getHtmlJs,
   getDataGridJs,
+  getFileStateJs,
 } from "../assetLoader.mjs";
 import { FAILURE_NOTICE_CSS } from "./errorTemplate.mjs";
 import { html, scriptJson } from "./escaping.mjs";
@@ -34,12 +35,16 @@ export const SEARCH_AS_YOU_TYPE_ROWS = 1_000_000;
  * @param {number} [header.pageSize=100] - Rows a page of the grid shows to begin with
  * @param {string|null} [header.key] - Which version of the file the header is, which
  *   the grid's pages are checked against
+ * @param {boolean} [header.canRefresh] - Whether the file is followed on disk, so that the
+ *   page can say that it has changed, and show it again
+ * @param {import('../keptView.mjs').KeptView|null} [header.kept] - What the page before this
+ *   one held when it was refreshed
  * @param {object} webview - The webview object
  * @param {object} context - The extension context
  * @returns {string} HTML content for the main webview
  */
 export function getHtmlForWebview(header, webview, context) {
-  const { metadata, columns, totalRows, fileSize, pageSize = 100, key = null } = header;
+  const { metadata, columns, totalRows, fileSize, pageSize = 100, key = null, canRefresh = false, kept = null } = header;
   const nonce = getNonce();
   const searchAsYouType = totalRows <= SEARCH_AS_YOU_TYPE_ROWS;
 
@@ -50,6 +55,11 @@ export function getHtmlForWebview(header, webview, context) {
   const histogramViewJs = getHistogramViewJs(context.extensionPath);
   const htmlJs = getHtmlJs(context.extensionPath);
   const dataGridJs = getDataGridJs(context.extensionPath);
+  const fileStateJs = getFileStateJs(context.extensionPath);
+
+  // The tab shown first: a refreshed page starts on the one it was on
+  const firstTab = kept?.tab ?? "data";
+  const activeOn = (tab) => (tab === firstTab ? " active" : "");
 
   // Get the logo URI for the webview
   const logoUri = webview.asWebviewUri(
@@ -407,6 +417,41 @@ export function getHtmlForWebview(header, webview, context) {
             flex-shrink: 0;
         }
         
+        /* What has become of the file on disk, over every tab */
+        .file-notice {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            background-color: var(--vscode-inputValidation-infoBackground, var(--vscode-textBlockQuote-background));
+            border-bottom: 1px solid var(--vscode-inputValidation-infoBorder, var(--vscode-textBlockQuote-border));
+            padding: 8px 20px;
+            flex-shrink: 0;
+        }
+        
+        .file-notice[hidden] {
+            display: none;
+        }
+        
+        .file-notice-button {
+            background-color: var(--vscode-button-background);
+            color: var(--vscode-button-foreground);
+            border: none;
+            padding: 4px 12px;
+            border-radius: 2px;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+        
+        .file-notice-button:hover {
+            background-color: var(--vscode-button-hoverBackground);
+        }
+        
+        .file-notice-button:disabled {
+            opacity: 0.5;
+            cursor: default;
+        }
+        
         /* What the Data tab's grid waits for, with a Cancel button, or why a page failed */
         .data-grid-status {
             display: flex;
@@ -421,7 +466,8 @@ export function getHtmlForWebview(header, webview, context) {
         }
         
         .data-grid-status.waiting,
-        .data-grid-status.cancelled {
+        .data-grid-status.cancelled,
+        .data-grid-status.stale {
             background-color: var(--vscode-textBlockQuote-background);
             border-left: 4px solid var(--vscode-textBlockQuote-border);
             padding: 8px 15px;
@@ -1244,6 +1290,11 @@ export function getHtmlForWebview(header, webview, context) {
         <div class="header-container">
             <h1><img src="${logoUri}" alt="Ctrl-Q Logo" class="logo" />Ctrl-Q QVD File Viewer</h1>
             <div class="header-buttons">
+                ${
+                  canRefresh
+                    ? html`<button class="header-button" id="refresh-btn" title="Show the file as it is on disk now">🔄 Refresh</button>`
+                    : ""
+                }
                 <div class="export-dropdown">
                     <button class="header-button" id="export-btn">📤 Export ▼</button>
                     <div class="export-dropdown-content" id="export-dropdown">
@@ -1256,17 +1307,20 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
         </div>
         
+        <!-- What has become of the file on disk, over every tab: see fileState.js -->
+        <div class="file-notice" id="file-notice" role="status" aria-live="polite" hidden></div>
+        
         <div class="tab-container">
             <div class="tabs">
-                <button class="tab-button active" data-tab="data">📋 Data</button>
-                <button class="tab-button" data-tab="schema">🔍 Schema</button>
-                <button class="tab-button" data-tab="metadata">ℹ️ File Metadata</button>
-                <button class="tab-button" data-tab="lineage">🔗 Lineage</button>
-                <button class="tab-button" data-tab="profiling">📊 Profiling</button>
+                <button class="tab-button${activeOn("data")}" data-tab="data">📋 Data</button>
+                <button class="tab-button${activeOn("schema")}" data-tab="schema">🔍 Schema</button>
+                <button class="tab-button${activeOn("metadata")}" data-tab="metadata">ℹ️ File Metadata</button>
+                <button class="tab-button${activeOn("lineage")}" data-tab="lineage">🔗 Lineage</button>
+                <button class="tab-button${activeOn("profiling")}" data-tab="profiling">📊 Profiling</button>
             </div>
             
             <!-- Data Tab -->
-            <div id="data-tab" class="tab-content active">
+            <div id="data-tab" class="tab-content${activeOn("data")}">
                 <!-- What the grid waits for, with a Cancel button, or why a page failed: see dataGrid.js -->
                 <div class="data-grid-status" id="data-grid-status" role="status" aria-live="polite" hidden></div>
                 <div class="search-container">
@@ -1281,7 +1335,7 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
             
             <!-- Schema Tab -->
-            <div id="schema-tab" class="tab-content">
+            <div id="schema-tab" class="tab-content${activeOn("schema")}">
                 <div class="search-container">
                     <input type="text" class="search-input" id="schema-search" placeholder="🔍 Search in schema..." />
                     <button class="clear-search-btn" id="clear-schema-search">✕ Clear</button>
@@ -1292,7 +1346,7 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
             
             <!-- Metadata Tab -->
-            <div id="metadata-tab" class="tab-content">
+            <div id="metadata-tab" class="tab-content${activeOn("metadata")}">
                 <div class="search-container">
                     <input type="text" class="search-input" id="metadata-search" placeholder="🔍 Search in metadata..." />
                     <button class="clear-search-btn" id="clear-metadata-search">✕ Clear</button>
@@ -1303,7 +1357,7 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
             
             <!-- Lineage Tab -->
-            <div id="lineage-tab" class="tab-content">
+            <div id="lineage-tab" class="tab-content${activeOn("lineage")}">
                 ${
                   lineageData.length > 0
                     ? html`
@@ -1324,7 +1378,7 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
             
             <!-- Profiling Tab -->
-            <div id="profiling-tab" class="tab-content">
+            <div id="profiling-tab" class="tab-content${activeOn("profiling")}">
                 <div class="profiling-controls">
                     <!-- QVD Structure Visualization -->
                     <div class="qvd-structure-chart">
@@ -1424,6 +1478,11 @@ export function getHtmlForWebview(header, webview, context) {
     </script>
     
     <script nonce="${nonce}">
+        /* The notice that the file has changed on disk, and what a refresh keeps - inlined */
+        ${fileStateJs}
+    </script>
+    
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
         const totalRowsInFile = ${totalRows};
         // Whether the Data tab searches as the user types, or at Enter only, for a large file
@@ -1433,6 +1492,8 @@ export function getHtmlForWebview(header, webview, context) {
         // The version of the file this page shows, which each page of the grid is checked against
         const headerKey = ${scriptJson(key)};
         const pageSizes = ${scriptJson(pageSizesOffered(pageSize))};
+        // What the page before this one held when it was refreshed, if there was one
+        const kept = ${scriptJson(kept)};
         
         // Logging helper - sends logs to extension
         const logger = {
@@ -1507,6 +1568,8 @@ export function getHtmlForWebview(header, webview, context) {
 
         let currentContextCell = null;
         let dataGrid, schemaTable, metadataTable, lineageTable;
+        // The notice about the file, and the Refresh button: none for a file that isn't followed
+        let fileNotice = null;
         let profilingCharts = [];
         let currentProfilingResults = null;
         
@@ -1514,8 +1577,11 @@ export function getHtmlForWebview(header, webview, context) {
         window.addEventListener('DOMContentLoaded', function() {
             initializeTables();
             setupEventListeners();
+            setupFileNotice();
             setupMessageListener();
             initQvdStructureChart();
+            // What was told before this page loaded: the file's state, and the page size
+            vscode.postMessage({ command: 'fileState' });
         });
         
         function setupEventListeners() {
@@ -1708,11 +1774,33 @@ export function getHtmlForWebview(header, webview, context) {
         }
         
         function setupMessageListener() {
-            // Listen for messages from the extension: the grid's pages, the rest elsewhere
+            // Listen for messages from the extension: the grid's pages and the file's state,
+            // the rest elsewhere
             window.addEventListener('message', event => {
                 if (dataGrid && dataGrid.handleMessage(event.data)) {
                     return;
                 }
+                fileNotice?.handleMessage(event.data);
+            });
+        }
+        
+        // The notice that the file has changed on disk, and what a refresh puts back
+        function setupFileNotice() {
+            const refreshBtn = ${canRefresh ? "document.getElementById('refresh-btn')" : "null"};
+            if (refreshBtn) {
+                fileNotice = createFileNotice({
+                    element: document.getElementById('file-notice'),
+                    button: refreshBtn,
+                    vscode,
+                    keep: () => whatToKeep(dataGrid),
+                    hasResults: () => currentProfilingResults !== null,
+                    onShown: () => dataGrid?.fileIsShown()
+                });
+            }
+            putBack(kept, {
+                schema: { table: schemaTable, filter: filterSchemaTable },
+                metadata: { table: metadataTable, filter: filterMetadataTable },
+                lineage: { table: lineageTable, filter: filterLineageTable }
             });
         }
         
@@ -1899,8 +1987,10 @@ export function getHtmlForWebview(header, webview, context) {
                     totalRows: totalRowsInFile,
                     pageSize,
                     pageSizes,
+                    view: kept,
                     headerKey,
                     vscode,
+                    searchAsYouType,
                     onCellContext: showContextMenu
                 });
             } catch (error) {
@@ -1999,7 +2089,10 @@ export function getHtmlForWebview(header, webview, context) {
             
             // Redraw the table to fix any layout issues
             setTimeout(() => {
-                if (tabName === 'data' && dataGrid) dataGrid.table.redraw();
+                if (tabName === 'data' && dataGrid) {
+                    dataGrid.table.redraw();
+                    dataGrid.tabShown();
+                }
                 if (tabName === 'schema' && schemaTable) schemaTable.redraw();
                 if (tabName === 'metadata' && metadataTable) metadataTable.redraw();
                 if (tabName === 'lineage' && lineageTable) lineageTable.redraw();
@@ -2151,6 +2244,7 @@ export function getHtmlForWebview(header, webview, context) {
             // Clear field selection
             const checkboxes = document.querySelectorAll('input[name="field-checkbox"]');
             checkboxes.forEach(cb => cb.checked = false);
+            fileNotice?.update();
         }
         
         function validateFieldSelection() {
@@ -2202,6 +2296,7 @@ export function getHtmlForWebview(header, webview, context) {
                 }
 
                 currentProfilingResults = results;
+                fileNotice?.update();
                 const resultsDiv = document.getElementById('profiling-results');
                 resultsDiv.innerHTML = '';
                 
@@ -3349,6 +3444,9 @@ export function getHtmlForWebview(header, webview, context) {
                 case 'profilingError':
                     showProfilingStatus('❌ ' + message.error, 'warning');
                     break;
+                case 'profilingStale':
+                    showProfilingStatus("⚠️ This file has changed since the page was made, so profiling didn't start. Refresh the page, then run it again: the fields you ticked are kept.", 'warning');
+                    break;
                 case 'profilingCancelled':
                     showProfilingStatus('Profiling cancelled.', 'info');
                     break;
@@ -3371,6 +3469,8 @@ export function getHtmlForWebview(header, webview, context) {
             if (busy) {
                 document.getElementById('export-dropdown')?.classList.remove('show');
             }
+            // A new page would lose the results of profiling that runs; an export goes on by itself
+            fileNotice?.setProfiling(busy === 'profile');
         }
         vscode.postMessage({ command: 'jobState' });
     </script>

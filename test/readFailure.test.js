@@ -351,7 +351,7 @@ suite("Read Failure Test Suite", () => {
     });
   });
 
-  test("A file another program holds is a lock: EBUSY anywhere, and EPERM on Windows", () => {
+  test("A file another program holds is a lock: EBUSY and EAGAIN anywhere, and EPERM on Windows", () => {
     const io = (errorCode) => ({ error: `${errorCode}: resource busy or locked`, errorName: "QvdIOError", errorCode });
     const filePath = "C:\\Qlik\\QVDs\\sets.qvd";
 
@@ -376,6 +376,8 @@ suite("Read Failure Test Suite", () => {
     assert.ok(mac.advice.some((line) => line.includes("Privacy & Security")));
     assert.strictEqual(describeReadFailure(io("EPERM"), { filePath, platform: "linux" }).kind, "permission");
     assert.strictEqual(describeReadFailure(io("EBUSY"), { filePath, platform: "linux" }).kind, "locked");
+    // What macOS says of a file on a share while Qlik stores it
+    assert.strictEqual(describeReadFailure(io("EAGAIN"), { filePath: "/Volumes/data/sets.qvd", platform: "darwin" }).kind, "locked");
 
     const page = getErrorHtml(busy);
     assertSays(page, "locked", busy.title);

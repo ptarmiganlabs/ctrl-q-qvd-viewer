@@ -5,7 +5,7 @@ The Data tab reads a QVD one page at a time, wherever that page is in the file. 
 ## What happens when a QVD opens
 
 1. **The header first.** `QvdEditorProvider.updateWebview()` reads the file's header with `QvdReader.readHeader()`. That takes milliseconds whatever the file's size, and none at all when the file hasn't changed since it was last read. The page is built from the header alone. The Schema, File Metadata and Lineage tabs and the structure chart are complete at once.
-2. **The grid asks for a page.** The Data tab's grid (`src/webview/client/dataGrid.js`) is a Tabulator table with remote pagination. Its columns come from the file's field list, in file order. Each column is keyed by the field's position (`c0`, `c1`, …), never by its name: Tabulator would read a name with a dot in it as a path, and an object puts a name that is a number before the others. The page's Content Security Policy allows no `fetch`, so Tabulator's `ajaxRequestFunc` posts `{command: "page", requestId, offset, limit}` to the extension.
+2. **The grid asks for a page.** The Data tab's grid (`src/webview/client/dataGrid.js`) is a Tabulator table with remote pagination. Its columns come from the file's field list, in file order. Each column is keyed by the field's position (`c0`, `c1`, …), never by its name: Tabulator would read a name with a dot in it as a path, and an object puts a name that is a number before the others. The page's Content Security Policy allows no `fetch`, so Tabulator's `ajaxRequestFunc` posts `{command: "page", requestId, offset, limit, headerKey}` to the extension, `headerKey` being the version of the file the page was made from.
 3. **The extension answers from an open copy of the file.** `src/webview/pageServer.mjs` holds one pager per editor (`src/qvdPager.mjs`). The pager opens the file with qvdjs's `QvdDataFrame.open()`, which reads the header only, and reads each page with `rows({offset, limit})`. A page decodes only the values its rows use.
 4. **The rows go back as arrays,** one value per field in file order, in `{command: "pageRows", requestId, offset, rows, totalRows}`. A page holds at most 1,000 rows, so no message comes near the longest string VS Code can send.
 
@@ -40,16 +40,30 @@ Whatever serves a page must take its own turns with `eventLoopTurn()`. With `nex
 | `pageProgress {requestId, current, total}` | While a page walks columns: columns walked, of those it walks |
 | `pageFailed {requestId, failure, html}` | The page couldn't be read. `failure` is `describeReadFailure()`'s account, `html` the notice that says so. The grid shows it above the table, and its Retry asks for the page again |
 | `pageCancelled {requestId}` | The user cancelled the page with `{command: "cancelPage", requestId}` |
+| `pageStale {requestId}` | The file isn't the one the page was made from any more. The grid stays on the rows it shows: see [When the file changes on disk](#when-the-file-changes-on-disk) |
 
 A request supersedes the one before it, which is given up without an answer. The grid ignores an answer to a request it no longer waits for.
 
-If the file changes on disk while it is open, as a reload storing it again would, the next page finds out. Its header may no longer describe it, so the editor is shown afresh from the new header.
-
 When the editor closes, its page server gives up what runs and closes the file.
+
+## When the file changes on disk
+
+An open editor follows its file, and says when a reload has stored it again. Nothing the user has on the page is thrown away for it: the new file is shown when the user asks for it, even on a page that shows no rows.
+
+- **What starts a look** (`src/webview/fileFollower.mjs`): VS Code's file watcher, the tab being shown, the window getting focus, a page of rows that found the file changed, and the **Refresh** button and command. The watcher watches the file itself for `*`. A pattern of the folder and the file's name would take the brackets in `Sales [2026].qvd` as a pattern's. It watches the file's real path, as VS Code reports nothing for a linked one in a workspace.
+- **What a look does** (`src/fileWatch.mjs`): it compares the file's inode, size and modification time with those of the file shown, so a look too many costs one `stat`. The page is made from the version found before its header is read. One more look follows ten seconds after the page is made, and after each look that found the file shown. Qlik keeps the old modification time until it has stored a file, so a new file that has grown to the old one's size reads like the old one until then. A network share may also tell of a change late, and the watcher not at all.
+- **On a network share** the watcher may hear nothing. It heard nothing of a Qlik Sense reload that stored a QVD on an SMB share, seen from a Mac. The change is then found by the other looks: when the user comes back to the window or the tab, asks for rows, or clicks **Refresh**. The size and time a share gives can be some seconds old, six in that test.
+- **A write that goes on** is waited for. The file is looked at again after 1 second, then more and more seldom, up to every 10 seconds. It is whole once two looks at least a second apart find the same version and qvdjs opens it, which it doesn't for a file shorter than its header says. A file another program holds counts as being written: Qlik holds the one it stores, and macOS then answers `EAGAIN` on a network share. After 30 seconds without a change the looks end, and the page says that the file isn't complete.
+- **What the page is told:** `{command: "fileState", state, version}`, where `state` is `same`, `writing`, `incomplete`, `changed` or `gone`. `src/webview/client/fileState.js` shows it as a notice above the tabs.
+- **What the old file holds** is let go of at the first look that finds another version: the pager closes, so that its memory is free and the file can be replaced.
+- **Pages, searches and sorts after that** are answered `pageStale`. The grid goes back to the page, page size, search and sort it shows, from the rows it has, and says why. The text in the search box stays, and the refreshed page searches for it: in a file searched at Enter only, once Enter was pressed on it. Profiling doesn't start on a file that has changed, and answers `profilingStale`. An export reads the file as it is on disk when it starts, as it always did.
+- **Refresh** sends `{command: "showFile", keep}`: the tab, first row, page size, search, sort, column order, scroll position, text typed in the search boxes and fields ticked to profile. `src/webview/keptView.mjs` checks each of them and drops what doesn't fit the new file, such as a sort by a field that is gone. The new page starts from the rest. Profiling results aren't kept, as they are the old file's. If the file has changed once more since the page was told, the page stays, and is told again.
+- **An error page** is made again by itself once the file is there and can be read.
+- **Not followed:** an editor on a URI that isn't `file:`, such as an older version from source control, and any editor whose tab isn't shown. A hidden tab looks when it is shown. Closing the editor ends the watcher, the looks and the listeners.
 
 ## Settings
 
-- `ctrl-q-qvd-viewer.pageSize`: rows a page shows when a file opens (default 100, from 10 to 1,000). The grid also offers 25, 50, 100, 250, 500 and 1,000 below the table.
+- `ctrl-q-qvd-viewer.pageSize`: rows a page shows (default 100, from 10 to 1,000). The grid also offers 25, 50, 100, 250, 500 and 1,000 below the table. A new value reaches open editors at once, or when their tab is shown, with `{command: "pageSize", size, sizes}`. The first row shown stays in view, and a size the user picked below the table stays as it is.
 - `ctrl-q-qvd-viewer.maxPreviewRows` is no longer used. It is kept, marked deprecated, so that settings.json files that set it don't show it as unknown.
 
 ## Search and sort
