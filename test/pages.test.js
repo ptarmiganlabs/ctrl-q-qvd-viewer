@@ -277,27 +277,6 @@ suite("Page Test Suite", () => {
     assert.strictEqual(answer.failure.kind, "missing");
     assert.ok(answer.html.includes('data-kind="missing"'));
     assert.ok(answer.html.includes('data-command="retry"'));
-
-    // A pager that finds its file changed is closed, and the file shown afresh
-    const changed = [];
-    let shownAgain = 0;
-    let closes = 0;
-    const pages = createPageServer({
-      filePath: "changed.qvd",
-      webview: recordingWebview(changed),
-      onFileChanged: async () => shownAgain++,
-      openPager: async () => ({
-        page: async () => {
-          throw new FileChangedError("changed.qvd");
-        },
-        close: async () => closes++,
-      }),
-    });
-    await pages.servePage({ requestId: 1, offset: 0, limit: 100 });
-    assert.deepStrictEqual(changed, []);
-    assert.strictEqual(shownAgain, 1);
-    assert.strictEqual(closes, 1);
-    await pages.close();
   });
 
   test("A page that fails once its file has changed is stale, whatever it failed with, and other failures are told", async () => {
@@ -322,7 +301,6 @@ suite("Page Test Suite", () => {
         filePath: "a.qvd",
         webview: recordingWebview(messages),
         follower: { compare: async () => now, foundChanged: () => found++ },
-        onFileChanged: async () => assert.fail("the page is told, not made again"),
         openPager: async () => ({
           page: async () => {
             throw error;
@@ -496,7 +474,7 @@ suite("Page Test Suite", () => {
     await pages.close();
   });
 
-  test("A page made from an older version of the file shows the file again, without its rows", async () => {
+  test("A page made from an older version of the file is stale, and gets none of the new one's rows", async () => {
     const copy = path.join(dir, "rewritten-before-its-first-page.qvd");
     fs.copyFileSync(colors, copy);
     // The page was made from this version
@@ -504,16 +482,16 @@ suite("Page Test Suite", () => {
     // A reload stores it again before the grid's first page is read
     fs.copyFileSync(sets, copy);
     const messages = [];
-    let shownAgain = 0;
+    let found = 0;
     const pages = createPageServer({
       filePath: copy,
       webview: recordingWebview(messages),
-      onFileChanged: async () => shownAgain++,
+      follower: { compare: async () => "changed", foundChanged: () => found++ },
     });
     try {
       await pages.servePage({ requestId: 1, offset: 0, limit: 10, headerKey: key });
-      assert.deepStrictEqual(messages, []);
-      assert.strictEqual(shownAgain, 1);
+      assert.deepStrictEqual(messages, [{ command: "pageStale", requestId: 1 }]);
+      assert.strictEqual(found, 1);
       // The version shown now is read
       const { key: now } = await new QvdReader().readHeader(copy);
       await pages.servePage({ requestId: 2, offset: 0, limit: 10, headerKey: now });

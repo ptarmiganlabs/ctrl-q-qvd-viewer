@@ -1,6 +1,7 @@
 import { FileChangedError, openPager as openQvdPager } from "../qvdPager.mjs";
-import { failedRead, isReadError } from "../qvdReader.mjs";
-import { describeReadFailure, describeViewerFailure } from "./readFailure.mjs";
+import { fileVersion, isReadError } from "../qvdReader.mjs";
+import { shownFile } from "../shownFile.mjs";
+import { describeFailure } from "./readFailure.mjs";
 import { failureNoticeHtml } from "./templates/errorTemplate.mjs";
 import logger from "../logger.mjs";
 
@@ -16,7 +17,7 @@ import logger from "../logger.mjs";
  * - {command: "pageRows", requestId, offset, rows, totalRows, fileRows}: rows, one
  *   array per row, one value per field in file order; totalRows, the rows the
  *   search found, or the file's; fileRows, the file's;
- * - {command: "pageFailed", requestId, failure, html}: why, as describeReadFailure()
+ * - {command: "pageFailed", requestId, failure, html}: why, as describeFailure()
  *   says it, and the notice that says so, written by failureNoticeHtml();
  * - {command: "pageCancelled", requestId}: the user cancelled it, with
  *   {command: "cancelPage", requestId};
@@ -31,6 +32,12 @@ import logger from "../logger.mjs";
  * A request supersedes the one before it, which is given up without an answer:
  * the grid shows one page at a time. The file is opened once, by the first page,
  * and closed with close(), or with reset() once it has changed on disk.
+ *
+ * A file that isn't on disk is read from its temporary copy, which nobody else writes.
+ * Whatever becomes of the file, the copy is what the grid's page was made from, so its
+ * rows are never stale; one that can't be read any more is a failure. Once the editor
+ * shows a newer copy, startOver() closes the old one, without an answer: the page that
+ * asked is gone, and the new one numbers its requests afresh.
  */
 
 // Least time between two progress messages
@@ -39,31 +46,32 @@ const PROGRESS_MS = 100;
 /**
  * Create the page server for one editor
  * @param {object} options
- * @param {string} options.filePath - The QVD file
+ * @param {string|import('../shownFile.mjs').ShownFile} options.filePath - The QVD file: the
+ *   path of one on disk, or the file as the editor shows it
  * @param {object} options.webview - The editor's webview, to answer
  * @param {AbortSignal} [options.signal] - Aborted once the editor is closed
  * @param {{compare: function(): Promise<string>, foundChanged: function(): void}} [options.follower] -
  *   Follows the file on disk, as createFileFollower() makes it, for a page that finds it changed
- * @param {function(): Promise<void>} [options.onFileChanged] - Without a follower: shows the
- *   file again, once a page finds it changed since it was opened
  * @param {string} [options.locale] - The language text sorts in, such as VS Code's
  * @param {typeof openQvdPager} [options.openPager] - Opens the file, for tests to replace
- * @returns {{servePage: function(object): Promise<void>, cancel: function(*): void, rest: function(): Promise<void>, reset: function(): Promise<void>, close: function(): Promise<void>}}
+ * @returns {{servePage: function(object): Promise<void>, cancel: function(*): void, rest: function(): Promise<void>, reset: function(): Promise<void>, startOver: function(): Promise<void>, close: function(): Promise<void>}}
  *   servePage answers a page message; cancel gives up the request it names, and
  *   answers it pageCancelled; rest lets go of what the open file holds, for a tab
  *   that isn't shown; reset closes a file that has changed on disk, and answers what
- *   runs pageStale; close gives up what runs and closes the file
+ *   runs pageStale; startOver closes the file, and leaves what runs without an answer, as
+ *   its page is being replaced; close gives up what runs and closes the file
  */
 export function createPageServer({
   filePath,
   webview,
   signal,
   follower,
-  onFileChanged,
   locale,
   openPager = openQvdPager,
 }) {
-  // The pager, once a page has opened it, or while one opens it
+  const file = shownFile(filePath);
+  // The pager, once a page has opened it, or while one opens it, and what lets go of the
+  // path it reads: {opening, release}
   let pager = null;
   // The request running, if any: {requestId, controller, cancelled, stale}
   let current = null;
@@ -77,15 +85,17 @@ export function createPageServer({
    */
   function pagerFor(requestSignal) {
     if (!pager) {
-      const opening = openPager(filePath, { signal: requestSignal, locale });
-      pager = opening;
-      opening.catch(() => {
-        if (pager === opening) {
+      const { path, release } = file.hold();
+      const now = { opening: openPager(path, { signal: requestSignal, locale }), release };
+      pager = now;
+      now.opening.catch(() => {
+        release();
+        if (pager === now) {
           pager = null;
         }
       });
     }
-    return pager;
+    return pager.opening;
   }
 
   /**
@@ -93,10 +103,14 @@ export function createPageServer({
    * @returns {Promise<void>} Resolves once it is closed
    */
   async function closePager() {
-    const opening = pager;
+    const closing = pager;
     pager = null;
-    const opened = await opening?.catch(() => null);
-    await opened?.close();
+    try {
+      const opened = await closing?.opening.catch(() => null);
+      await opened?.close();
+    } finally {
+      closing?.release();
+    }
   }
 
   /**
@@ -118,14 +132,32 @@ export function createPageServer({
    * @returns {Promise<boolean>} Whether it did
    */
   async function hasChanged(error) {
-    if (error?.name === "QvdFileChangedError") {
-      return true;
-    }
-    if (!follower || !isReadError(error)) {
+    if (!follower || !file.onDisk || !isReadError(error)) {
       return false;
+    }
+    if (error.name === "QvdFileChangedError") {
+      return true;
     }
     const now = await follower.compare();
     return now === "changed" || now === "gone";
+  }
+
+  /**
+   * Why a page failed: for a file that isn't on disk, that its copy isn't what was written
+   * any more, when that is so, whatever reading it says
+   * @param {Error} error - What the page failed with
+   * @returns {Promise<Error>} Why
+   */
+  async function reasonOf(error) {
+    const held = !file.onDisk && isReadError(error) ? file.hold() : null;
+    if (!held) {
+      return error;
+    }
+    try {
+      return (await fileVersion(held.path)) === file.key ? error : new FileChangedError(file.where);
+    } finally {
+      held.release();
+    }
   }
 
   /**
@@ -149,6 +181,10 @@ export function createPageServer({
     if (closed) {
       return;
     }
+    if (!file.onDisk && headerKey !== file.key) {
+      logger.log(`A page of ${file.where} was asked for by the page before the one shown, so it isn't answered`);
+      return;
+    }
     current?.controller.abort();
     const request = { requestId, controller: new AbortController(), cancelled: false, stale: false };
     current = request;
@@ -159,6 +195,9 @@ export function createPageServer({
     let lastProgress = 0;
     let lastText = null;
     const onProgress = ({ text, fraction }) => {
+      if (current !== request) {
+        return;
+      }
       const now = Date.now();
       // A new step, and the end of one, are always told
       if (text === lastText && fraction < 1 && now - lastProgress < PROGRESS_MS) {
@@ -175,9 +214,13 @@ export function createPageServer({
       requestSignal.throwIfAborted();
       // Opened since the page was made, the file may have been rewritten in between
       if (headerKey !== undefined && opened.header.key !== headerKey) {
-        throw new FileChangedError(filePath);
+        throw new FileChangedError(file.where);
       }
       const page = await opened.page({ offset, limit, search, sort, signal: requestSignal, onProgress });
+      if (current !== request) {
+        // Superseded, or its page replaced, just as it was done
+        return;
+      }
       await post({
         command: "pageRows",
         requestId,
@@ -198,6 +241,7 @@ export function createPageServer({
       }
       // One given up because the file has changed may fail in another way before it stops
       const changed = request.stale || (await hasChanged(error));
+      const reason = await reasonOf(error);
       if (current !== request || closed || signal?.aborted) {
         // Superseded, or the editor closed, while that was found out. The pager is the next page's.
         return;
@@ -209,19 +253,12 @@ export function createPageServer({
       if (changed || request.stale) {
         // Its rows, and maybe its fields, are not the ones the page shows
         await closePager();
-        if (follower) {
-          logger.log(`${filePath} changed on disk, found by its page from row ${offset}`);
-          await answerStale(requestId);
-        } else {
-          logger.log(`${filePath} changed on disk, so it is shown again`);
-          await onFileChanged?.();
-        }
+        logger.log(`${file.where} changed on disk, found by its page from row ${offset}`);
+        await answerStale(requestId);
         return;
       }
-      logger.error(`Page of ${filePath} failed, from row ${offset}:`, error);
-      const failure = isReadError(error)
-        ? describeReadFailure(failedRead(error), { filePath, headerRead: true })
-        : describeViewerFailure(error, { filePath });
+      logger.error(`Page of ${file.where} failed, from row ${offset}:`, error);
+      const failure = describeFailure(reason, file, { headerRead: true });
       await post({
         command: "pageFailed",
         requestId,
@@ -252,7 +289,7 @@ export function createPageServer({
    * @returns {Promise<void>} Resolves once it is let go
    */
   async function rest() {
-    const opened = await pager?.catch(() => null);
+    const opened = await pager?.opening.catch(() => null);
     await opened?.rest();
   }
 
@@ -270,6 +307,18 @@ export function createPageServer({
   }
 
   /**
+   * Close the file, as another copy of it is about to be shown. What runs is given up
+   * without an answer.
+   * @returns {Promise<void>} Resolves once it is closed
+   */
+  async function startOver() {
+    const given = current;
+    current = null;
+    given?.controller.abort();
+    await closePager();
+  }
+
+  /**
    * Give up what runs, and close the file
    * @returns {Promise<void>} Resolves once the file is closed
    */
@@ -279,5 +328,5 @@ export function createPageServer({
     await closePager();
   }
 
-  return { servePage, cancel, rest, reset, close };
+  return { servePage, cancel, rest, reset, startOver, close };
 }

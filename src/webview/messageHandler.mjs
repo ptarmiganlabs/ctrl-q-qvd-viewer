@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
-import { basename, dirname, extname, join } from "path";
+import { basename, dirname, join } from "path";
+import { homedir } from "os";
 import { writeFileSync } from "fs";
 import DataExporter from "../exporters/index.mjs";
 import { describeTimeShifts } from "../exporters/zonedTimestamps.mjs";
@@ -11,6 +12,7 @@ import { getVisualAnalysisHtml } from "./templates/visualAnalysisTemplate.mjs";
 import { markdownText } from "./templates/escaping.mjs";
 import { describeReadRefusal } from "../memoryGuard.mjs";
 import { runExport } from "../exportRun.mjs";
+import { shownFile } from "../shownFile.mjs";
 import { readFailureOf } from "../exportSource.mjs";
 import {
   createJobSlot,
@@ -50,9 +52,19 @@ export function profilingFailure(error) {
 }
 
 /**
+ * Where a file made from one that isn't on disk is suggested to go
+ * @returns {string} The first folder open in VS Code that is on disk, or the user's own
+ */
+function folderForFiles() {
+  const onDisk = vscode.workspace.workspaceFolders?.find(({ uri }) => uri.scheme === "file");
+  return onDisk?.uri.fsPath ?? homedir();
+}
+
+/**
  * Create and configure the message handler for webview messages
  * @param {object} webviewPanel - The webview panel
- * @param {string} filePath - The QVD file path
+ * @param {string|import('../shownFile.mjs').ShownFile} filePath - The QVD file: the path of one
+ *   on disk, or the file as the editor shows it
  * @param {object} qvdReader - The QVD reader instance
  * @param {object} context - The extension context
  * @param {Function} updateWebviewFn - Function to update the webview
@@ -72,6 +84,7 @@ export function setupMessageHandler(
   signal,
   follower
 ) {
+  const file = shownFile(filePath);
   // One export or profiling run at a time in this editor, which the page shows as busy
   const jobs = createJobSlot();
   // A closed editor's panel throws whatever it is asked, and there is no page left to tell
@@ -107,8 +120,9 @@ export function setupMessageHandler(
   const stillRunning = () =>
     `${describeRunningJob(jobs.busy())}. Wait for it to finish, or cancel it, before you start another.`;
   // Whether the file is another one than the page shows. A file that is gone, or that
-  // another program holds, fails to read, and says so itself.
-  const fileHasChanged = async () => (await follower?.compare()) === "changed";
+  // another program holds, fails to read, and says so itself. One that isn't on disk is
+  // read from the copy the page was made from, whatever has become of it since.
+  const fileHasChanged = async () => file.onDisk && (await follower?.compare()) === "changed";
   const progressOf = (title) => ({
     window: vscode.window,
     location: vscode.ProgressLocation.Notification,
@@ -162,6 +176,7 @@ export function setupMessageHandler(
         logger.show();
         break;
       case "retry":
+      case "fetchAgain":
         // Show the file again, as opening it would. A retry that fails too
         // replaces the page with why.
         await updateWebviewFn(filePath, webviewPanel.webview, { signal });
@@ -198,9 +213,15 @@ export function setupMessageHandler(
           vscode.window.showWarningMessage(stillRunning());
           break;
         }
-        // It exports the file as it is now, which the page is told of if it is another one
+        // It exports the file as it is now, which the page is told of if it is another one.
+        // For one that isn't on disk that is the copy the page shows, whatever is shown later.
         follower?.wake();
+        const held = file.hold();
         try {
+          if (!held) {
+            logger.log(`Nothing to export: ${file.where} isn't shown any more`);
+            break;
+          }
           let maxRows = 0; // Default: export all rows
 
           // Asked before the read, from the header, so that only the rows to
@@ -208,10 +229,10 @@ export function setupMessageHandler(
           if (rowsChosen) {
             let totalRows;
             try {
-              totalRows = await qvdReader.rowCount(filePath, { signal });
+              totalRows = await qvdReader.rowCount(held.path, { signal });
             } catch (error) {
               if (error?.name !== "AbortError") {
-                vscode.window.showErrorMessage(`Failed to read QVD for export: ${error.message}`);
+                vscode.window.showErrorMessage(file.clean(`Failed to read QVD for export: ${error.message}`));
               }
               break;
             }
@@ -272,10 +293,11 @@ export function setupMessageHandler(
           // large reads; what the export holds is booked once its questions are answered
           let timeShifts = null;
           const job = await withJobProgress(
-            progressOf(`Exporting ${basename(filePath)} to ${DataExporter.formatLabel(format)}`),
+            progressOf(`Exporting ${file.name} to ${DataExporter.formatLabel(format)}`),
             ({ signal: jobSignal, report }) =>
               runExport({
-                filePath,
+                filePath: held.path,
+                suggestedName: file.stem,
                 format,
                 maxRows,
                 vscode,
@@ -293,7 +315,7 @@ export function setupMessageHandler(
           );
           if (job.cancelled) {
             // Its file was removed, and any file it was to replace left as it was
-            logger.log(`Export cancelled: ${filePath}`);
+            logger.log(`Export cancelled: ${file.where}`);
             vscode.window.showInformationMessage("Export cancelled. No file was written or changed.");
             break;
           }
@@ -325,11 +347,11 @@ export function setupMessageHandler(
           if (signal?.aborted) {
             // The editor was closed: the export stops at its next chunk, and its file is
             // removed, however its exporter reports that
-            logger.log(`Export given up, because its editor was closed: ${filePath}`);
+            logger.log(`Export given up, because its editor was closed: ${file.where}`);
           } else if (error?.setting) {
             // A setting the export can't use: not awaited, so that the export ends
             vscode.window
-              .showErrorMessage(`Export failed: ${error.message}`, "Open Settings")
+              .showErrorMessage(file.clean(`Export failed: ${error.message}`), "Open Settings")
               .then((action) => {
                 if (action === "Open Settings") {
                   vscode.commands.executeCommand("workbench.action.openSettings", error.setting);
@@ -338,9 +360,12 @@ export function setupMessageHandler(
           } else {
             // A QVD that can't be read says so, rather than which format failed
             const readError = readFailureOf(error);
-            vscode.window.showErrorMessage(readError ? readError.message : `Export failed: ${error.message}`);
+            vscode.window.showErrorMessage(
+              file.clean(readError ? readError.message : `Export failed: ${error.message}`)
+            );
           }
         } finally {
+          held?.release();
           releaseJob();
         }
         break;
@@ -354,13 +379,19 @@ export function setupMessageHandler(
           post({ command: "profilingError", error: stillRunning() });
           break;
         }
+        const held = file.hold();
         try {
+          if (!held) {
+            logger.log(`Nothing to profile: ${file.where} isn't shown any more`);
+            post({ command: "profilingCancelled" });
+            break;
+          }
           // The results would describe another file than the rest of the page, and showing
           // that file would clear them. It may change while profiling waits for its turn, too.
           let hasChanged = await fileHasChanged();
           const job = hasChanged
             ? null
-            : await withJobProgress(progressOf(`Profiling ${basename(filePath)}`), ({ signal: jobSignal, report }) => {
+            : await withJobProgress(progressOf(`Profiling ${file.name}`), ({ signal: jobSignal, report }) => {
                 // Shown at once, and Cancel with it, as profiling asks nothing first and may
                 // wait for another large read to finish
                 report("Starting…");
@@ -369,7 +400,7 @@ export function setupMessageHandler(
                     hasChanged = await fileHasChanged();
                     return hasChanged
                       ? null
-                      : profileFile(filePath, fieldNames, {
+                      : profileFile(held.path, fieldNames, {
                           maxUniqueValues: message.maxUniqueValues || 1000,
                           signal: jobSignal,
                           onProgress: (progress) => report(() => describeProfileProgress(progress), progress.rows === 0),
@@ -379,13 +410,18 @@ export function setupMessageHandler(
                 );
               });
           if (hasChanged) {
-            logger.log(`Profiling didn't start, because the file has changed: ${filePath}`);
+            logger.log(`Profiling didn't start, because the file has changed: ${file.where}`);
             post({ command: "profilingStale" });
             break;
           }
           if (job.cancelled) {
-            logger.log(`Profiling cancelled: ${filePath}`);
+            logger.log(`Profiling cancelled: ${file.where}`);
             post({ command: "profilingCancelled" });
+            break;
+          }
+          if (!held.isShown()) {
+            // The page was made again from a newer copy, which these results don't describe
+            logger.log(`The page has changed since profiling started, so its results aren't shown: ${file.where}`);
             break;
           }
           post({
@@ -395,14 +431,15 @@ export function setupMessageHandler(
         } catch (error) {
           if (error?.name === "AbortError" && signal?.aborted) {
             // The editor was closed: there is no page to tell
-            logger.log(`Profiling given up, because its editor was closed: ${filePath}`);
+            logger.log(`Profiling given up, because its editor was closed: ${file.where}`);
           } else {
             post({
               command: "profilingError",
-              error: profilingFailure(error),
+              error: file.clean(profilingFailure(error)),
             });
           }
         } finally {
+          held?.release();
           releaseJob();
         }
         break;
@@ -410,8 +447,7 @@ export function setupMessageHandler(
       case "exportProfilingQvs":
         // Export profiling data as QVS script
         try {
-          const fileName = basename(filePath, extname(filePath));
-          const defaultName = `${fileName}_profiling.qvs`;
+          const defaultName = `${file.stem}_profiling.qvs`;
 
           // Ask for delimiter
           const delimiterChoice = await vscode.window.showQuickPick(
@@ -469,7 +505,7 @@ export function setupMessageHandler(
           }
 
           const saveUri = await vscode.window.showSaveDialog({
-            defaultUri: vscode.Uri.file(join(dirname(filePath), defaultName)),
+            defaultUri: vscode.Uri.file(join(file.folder() ?? folderForFiles(), defaultName)),
             filters: {
               "Qlik Script Files": ["qvs"],
               "All Files": ["*"],
@@ -479,7 +515,7 @@ export function setupMessageHandler(
           if (saveUri) {
             const qvsContent = generateQvsScript(
               message.profilingResults,
-              basename(filePath),
+              file.name,
               {
                 delimiter: delimiterChoice.value,
                 maxRows: parseInt(maxRowsChoice.value, 10),
@@ -511,13 +547,12 @@ export function setupMessageHandler(
         try {
           const fieldResult = message.fieldResult;
           const displayType = message.displayType || "markdown";
-          const fileName = basename(filePath, extname(filePath));
 
           if (displayType === "markdown") {
             // Create markdown content with profiling results. What the file says, its
             // field's name and values, is written by markdownText(): see escaping.mjs
             let markdownContent = `# Profiling: ${markdownText(fieldResult.fieldName)}\n\n`;
-            markdownContent += `**Source:** ${markdownText(basename(filePath))}\n\n`;
+            markdownContent += `**Source:** ${markdownText(file.name)}\n\n`;
             markdownContent += `## Statistics\n\n`;
             markdownContent += `- **Total Rows:** ${fieldResult.totalRows.toLocaleString()}\n`;
             markdownContent += `- **Unique Values:** ${fieldResult.uniqueValues.toLocaleString()}\n`;
@@ -752,7 +787,7 @@ export function setupMessageHandler(
             panel.webview.html = getVisualAnalysisHtml(
               context.extensionPath,
               fieldResult,
-              fileName
+              file.stem
             );
           }
         } catch (error) {

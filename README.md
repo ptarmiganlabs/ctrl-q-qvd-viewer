@@ -218,6 +218,16 @@ A notice above the tabs says when the file on disk isn't the one you see any mor
 
 On a network drive, VS Code may not be told about changes. The viewer then finds out when you come back to VS Code or to the file's tab, or ask for other rows. The **🔄 Refresh** button at the top of the viewer looks at the file at any time. An editor that shows an older version of a file from source control has no Refresh.
 
+### Opening an Older Version from Source Control
+
+When VS Code opens an older version of a QVD, such as with **Open File (HEAD)** in the Source Control view, the viewer shows that version's own data. The line under the header says which version it is, and when it was read. Exports and profiling use that version too, and suggest names that say so, such as `sales (HEAD).csv`.
+
+- **A temporary copy:** the viewer reads the version from a copy in your temporary folder, and deletes it when you close the editor. On macOS and Linux only you can open the copy. If VS Code crashes, the copy stays there until the viewer starts again, which matters if the QVD is confidential.
+- **Size:** a version can be up to 1 GiB, as VS Code reads it whole into memory. Check a larger one out into a folder of its own, such as with `git worktree add ../older <commit>`, and open the file there.
+- **Git LFS:** Git has only a pointer to such a file, so the viewer can't show its older versions. Check out the commit, and open the file itself.
+
+The same goes for other files that aren't on your disk, such as those an extension shows from a server.
+
 ## Installation
 
 ### From the VS Code Marketplace

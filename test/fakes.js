@@ -69,4 +69,57 @@ function fakePanel() {
   };
 }
 
-module.exports = { recordingWebview, fakePanel };
+/**
+ * Files that aren't on disk, for VS Code to give as it gives an older Git revision: a file
+ * system of a scheme of its own
+ * @param {object} vscode - VS Code's API
+ * @param {string} scheme - The scheme
+ * @returns {object} The files, by their URI's query: set(query, bytes), where bytes may be an
+ *   error to throw, or a function that gives either; uri(filePath, query); reads: the queries
+ *   read; dispose()
+ */
+function filesNotOnDisk(vscode, scheme) {
+  const files = new Map();
+  const reads = [];
+  const give = async ({ query }) => {
+    const file = files.get(query);
+    const bytes = typeof file === "function" ? await file() : file;
+    if (bytes === undefined) {
+      throw vscode.FileSystemError.FileNotFound(`${scheme}: ${query}`);
+    }
+    if (bytes instanceof Error) {
+      throw bytes;
+    }
+    return bytes;
+  };
+  const refuse = () => {
+    throw vscode.FileSystemError.NoPermissions("read only");
+  };
+  const registration = vscode.workspace.registerFileSystemProvider(
+    scheme,
+    {
+      onDidChangeFile: () => ({ dispose: () => {} }),
+      watch: () => ({ dispose: () => {} }),
+      // No size, as some file systems give none, so that only the bytes count
+      stat: async () => ({ type: vscode.FileType.File, ctime: 0, mtime: 0, size: 0 }),
+      readFile: async (uri) => {
+        reads.push(uri.query);
+        return give(uri);
+      },
+      readDirectory: () => [],
+      createDirectory: refuse,
+      writeFile: refuse,
+      delete: refuse,
+      rename: refuse,
+    },
+    { isReadonly: true }
+  );
+  return {
+    reads,
+    set: (query, bytes) => files.set(query, bytes),
+    uri: (filePath, query) => vscode.Uri.file(filePath).with({ scheme, query }),
+    dispose: () => registration.dispose(),
+  };
+}
+
+module.exports = { recordingWebview, fakePanel, filesNotOnDisk };

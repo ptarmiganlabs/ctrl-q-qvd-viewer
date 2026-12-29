@@ -447,37 +447,6 @@ suite("Refresh Test Suite", () => {
     }
   });
 
-  test("An editor that isn't on a file on disk isn't followed, and has no Refresh", async () => {
-    const filePath = copy();
-    let watchers = 0;
-    const { createFileSystemWatcher } = vscode.workspace;
-    vscode.workspace.createFileSystemWatcher = (...args) => {
-      watchers++;
-      return createFileSystemWatcher.apply(vscode.workspace, args);
-    };
-    try {
-      const { panel } = await editorOn(vscode.Uri.file(filePath).with({ scheme: "git", query: "ref=HEAD~1" }));
-      assert.strictEqual(watchers, 0);
-      await editorOn(copy("followed.qvd"));
-      assert.strictEqual(watchers, 1, "one on a file on disk is");
-      assert.ok(isViewer(panel.pages[0]));
-      assert.ok(!panel.pages[0].includes('id="refresh-btn"'));
-      const headerKey = versionOf(panel.pages[0]);
-      fs.copyFileSync(sets, filePath);
-      for (const message of [{ command: "refresh" }, { command: "showFile", keep: {} }, { command: "fileState" }]) {
-        await panel.send(message);
-      }
-      assert.strictEqual(panel.pages.length, 1);
-      assert.ok(!panel.messages.some(({ command }) => command === "fileState"));
-      // A page that finds it changed shows it again, as before
-      await panel.send({ command: "page", requestId: 1, offset: 0, limit: 10, headerKey });
-      assert.strictEqual(panel.pages.length, 2);
-      assert.ok(!panel.messages.some(({ command }) => command === "pageStale"));
-    } finally {
-      vscode.workspace.createFileSystemWatcher = createFileSystemWatcher;
-    }
-  });
-
   test("A page of rows that finds the file changed is answered as stale, and the page is told what the file is", async function () {
     this.timeout(2 * PATIENCE_MS);
     const bytes = fs.readFileSync(sets);

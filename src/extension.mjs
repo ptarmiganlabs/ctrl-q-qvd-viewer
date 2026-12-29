@@ -4,6 +4,7 @@ import QvdEditorProvider from "./qvdEditorProvider.mjs";
 import AboutPanel from "./aboutPanel.mjs";
 import logger from "./logger.mjs";
 import { askQuestion, openDocumentation, reportIssue } from "./help.mjs";
+import { copies } from "./versionCopies.mjs";
 
 /**
  * Activate the extension
@@ -14,6 +15,13 @@ export async function activate(context) {
   // Initialize logger
   logger.initialize();
   logger.log("Ctrl-Q QVD Viewer extension is now active");
+
+  // Copies of older versions of files that a VS Code that crashed has left. Not waited for.
+  copies.removeAbandoned().then((folders) => {
+    if (folders.length > 0) {
+      logger.log(`Deleted ${folders.length} folder(s) of temporary copies left by a VS Code that has ended`);
+    }
+  });
 
   // Register the custom editor provider for QVD files
   // Using registerCustomEditorProvider (readonly) instead of registerCustomTextEditorProvider
@@ -105,5 +113,6 @@ export async function activate(context) {
  */
 export function deactivate() {
   logger.log("Ctrl-Q QVD Viewer extension is deactivating");
+  copies.removeAll();
   logger.dispose();
 }

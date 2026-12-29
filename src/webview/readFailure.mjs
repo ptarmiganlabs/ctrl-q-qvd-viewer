@@ -1,4 +1,6 @@
 import { basename } from "path";
+import { failedRead, isReadError } from "../qvdReader.mjs";
+import { VersionError, shownSize } from "../shownVersion.mjs";
 import { PAGE_SIZE_SETTING } from "./pageSize.mjs";
 
 /**
@@ -11,6 +13,8 @@ import { PAGE_SIZE_SETTING } from "./pageSize.mjs";
 
 
 const RETRY = { command: "retry", label: "Retry" };
+// For a version whose copy is gone: "retry" in the grid only asks the same copy for its page
+const FETCH_AGAIN = { command: "fetchAgain", label: "Retry" };
 const SHOW_LOGS = { command: "showLogs", label: "Show Logs" };
 // A failure that is the viewer's own fault, or that nothing explains, is reported
 const REPORT_ISSUE = { command: "reportIssue", label: "Report Issue" };
@@ -34,7 +38,8 @@ const PAGE_SIZE_SETTINGS = {
  * @typedef {object} ReadFailure
  * @property {string} kind - missing, directory, permission, locked, memory, path,
  *   option, damaged or unknown for a read; view for a search or sort the viewer
- *   won't do; viewer for the viewer's own failure
+ *   won't do; viewer for the viewer's own failure; version for a file that isn't on
+ *   disk, and couldn't be fetched
  * @property {string} title - What happened, as a heading
  * @property {string} summary - What happened, in a sentence or two
  * @property {Array<string>} advice - What to do about it, in order
@@ -46,20 +51,59 @@ const PAGE_SIZE_SETTINGS = {
  */
 
 /**
+ * Say why an editor's file couldn't be shown, whatever failed
+ * @param {Error} error - What was thrown
+ * @param {import('../shownFile.mjs').ShownFile} file - The file
+ * @param {{headerRead?: boolean}} [options] - As describeReadFailure() takes it
+ * @returns {ReadFailure} Why, without the path of a temporary copy anywhere in it
+ */
+export function describeFailure(error, file, { headerRead = false } = {}) {
+  const describe = () => {
+    if (error instanceof VersionError) {
+      return versionFailure(error, file);
+    }
+    if (!isReadError(error)) {
+      return describeViewerFailure(error, { filePath: file.where, name: file.name });
+    }
+    const result = failedRead(error);
+    // The system's word, and that the file has changed, are about the copy: nothing the
+    // user knows of
+    if (!file.onDisk && (result.errorCode || result.errorName === "QvdFileChangedError")) {
+      return versionFailure(new VersionError("copyGone", { cause: error }), file);
+    }
+    return describeReadFailure(result, { filePath: file.where, name: file.name, headerRead, onDisk: file.onDisk });
+  };
+  const failure = describe();
+  return {
+    ...failure,
+    title: file.clean(failure.title),
+    summary: file.clean(failure.summary),
+    advice: failure.advice.map((line) => file.clean(line)),
+    detail: failure.detail && file.clean(failure.detail),
+  };
+}
+
+/**
  * Say why a read failed
  * @param {object} result - The failed read, as QvdReader.read() gives it: error,
  *   errorName, errorReason, errorCode, errorOption and refusal
- * @param {{filePath?: string, platform?: string, headerRead?: boolean}} [options] -
- *   filePath: the file read; platform: as process.platform gives it, which decides
- *   what an EPERM means; headerRead: the file's header has been read since, so it is
- *   a QVD, whatever is wrong with its rows
+ * @param {{filePath?: string, name?: string, platform?: string, headerRead?: boolean, onDisk?: boolean}} [options] -
+ *   filePath: the file read; name: what to call it, if not by its path; platform: as
+ *   process.platform gives it, which decides what an EPERM means; headerRead: the file's
+ *   header has been read since, so it is a QVD, whatever is wrong with its rows; onDisk:
+ *   false for a version that isn't a file on disk
  * @returns {ReadFailure} Why
  */
 export function describeReadFailure(
   result,
-  { filePath = "", platform = process.platform, headerRead = false } = {}
+  {
+    filePath = "",
+    name = filePath ? basename(filePath) : "the file",
+    platform = process.platform,
+    headerRead = false,
+    onDisk = true,
+  } = {}
 ) {
-  const name = filePath ? basename(filePath) : "the file";
   const detail = result.error ? String(result.error) : null;
   const code = result.errorCode ?? null;
 
@@ -84,7 +128,7 @@ export function describeReadFailure(
     return pathFailure(result.errorReason, detail);
   }
   if (result.errorName === "QvdCorruptedError" || result.errorName === "QvdParseError") {
-    return damagedFailure(name, detail, headerRead);
+    return damagedFailure(name, detail, headerRead, onDisk);
   }
 
   switch (code) {
@@ -143,11 +187,11 @@ export function describeReadFailure(
  * a file is shown is the viewer's, and its system code, if it has one, is about
  * the viewer's own files, not the QVD.
  * @param {Error} error - What was thrown
- * @param {{filePath?: string}} [options] - filePath: the file being shown
+ * @param {{filePath?: string, name?: string}} [options] - filePath: the file being shown;
+ *   name: what to call it, if not by its path
  * @returns {ReadFailure} Why
  */
-export function describeViewerFailure(error, { filePath = "" } = {}) {
-  const name = filePath ? basename(filePath) : "the file";
+export function describeViewerFailure(error, { filePath = "", name = filePath ? basename(filePath) : "the file" } = {}) {
   return failure("viewer", {
     title: "The viewer couldn't show this file",
     summary: `The viewer failed while showing ${name}. The file itself may well be fine.`,
@@ -262,27 +306,123 @@ function pathFailure(reason, detail) {
  * @param {string|null} detail - The reader's message
  * @param {boolean} headerRead - Whether its header has been read since: then it is a
  *   QVD, and only its rows are damaged
+ * @param {boolean} onDisk - Whether it is a file on disk, not a version of one
  * @returns {ReadFailure} The failure
  */
-function damagedFailure(name, detail, headerRead) {
+function damagedFailure(name, detail, headerRead, onDisk) {
   const causes =
     "That happens when a reload stopped before it had stored the file, when another program " +
     "changed it, or when a copy or download of it was cut short";
+  const notQvd = "when it isn't a QVD: a CSV or Parquet file renamed .qvd, say.";
   return failure("damaged", {
     title: "This QVD file appears to be corrupted or damaged",
     summary: headerRead
       ? `The QVD reader could read the header of ${name}, but its data is damaged.`
       : `The QVD reader found ${name} damaged, or not a QVD at all.`,
-    advice: [
-      headerRead
-        ? `${causes}.`
-        : `${causes}, or when it isn't a QVD: a CSV or Parquet file renamed .qvd, say.`,
-      "If it is being copied or stored right now, wait until that is done, then Retry.",
-      "Otherwise, store it again from Qlik Sense or QlikView, or copy it again from where it came from.",
-    ],
+    advice: onDisk
+      ? [
+          headerRead ? `${causes}.` : `${causes}, or ${notQvd}`,
+          "If it is being copied or stored right now, wait until that is done, then Retry.",
+          "Otherwise, store it again from Qlik Sense or QlikView, or copy it again from where it came from.",
+        ]
+      : [
+          "That happens when this version was already damaged when it was saved" + (headerRead ? "." : `, or ${notQvd}`),
+          "In a Git repository, the .gitattributes file may also be the cause: as text, or with a textconv " +
+            "filter, Git changes what is in a QVD. Mark QVD files as binary there.",
+          "Open another version of the file, or the file itself.",
+        ],
     detail,
     dataOnly: true,
   });
+}
+
+/**
+ * A version that couldn't be fetched, or whose temporary copy can't be read
+ * @param {VersionError} error - Why
+ * @param {import('../shownFile.mjs').ShownFile} file - The version
+ * @returns {ReadFailure} The failure
+ */
+function versionFailure({ problem, cause, size, leftBytes }, { name, fromSourceControl }) {
+  // Not git show with its output sent to a file: PowerShell writes that as text, which damages a QVD
+  const checkOut =
+    "heck the commit out into a folder of its own, such as with this command in a terminal, and open the file " +
+    "from there: git worktree add ../older <commit>";
+  const saveIt = fromSourceControl
+    ? `C${checkOut}`
+    : "Copy the file to this computer, and open it from there.";
+  const parts = {
+    missing: {
+      title: "This version can't be found",
+      summary: `VS Code found no ${name}.`,
+      advice: fromSourceControl
+        ? [
+            "The file may not be in this version: it may have been added later, or deleted, moved or renamed before.",
+            "Git may also have failed for another reason, such as a commit that isn't in this clone. Its own " +
+              "messages are in the Output panel, under Git. Then Retry.",
+          ]
+        : ["It may have been moved, renamed or deleted. Open it from where it is now, or Retry."],
+    },
+    empty: {
+      title: "This version is empty",
+      summary: `${name} has nothing in it, so it isn't a QVD.`,
+      advice: ["Open another version of the file, or the file itself."],
+    },
+    lfs: {
+      title: "This version is kept in Git LFS",
+      summary:
+        `Git has only a pointer to ${name}. The file itself` +
+        `${size === null ? "" : `, ${shownSize(size)},`} is kept in Git LFS, which the viewer doesn't read from.`,
+      advice: [
+        "Check out the commit, with Git LFS installed, and open the file from the Explorer.",
+        `Or, to leave your own files as they are, c${checkOut}`,
+      ],
+    },
+    large: {
+      title: "This version is too large to open here",
+      summary:
+        leftBytes === null
+          ? `${name} is ${shownSize(size)}. The viewer opens files that aren't on disk up to 1 GiB, as they are ` +
+            "read whole into memory first."
+          : `${name} is ${shownSize(size)}. A file that isn't on disk is read whole into memory first, and this ` +
+            `computer has ${shownSize(leftBytes)} left for that.`,
+      advice: [saveIt],
+    },
+    unavailable: {
+      title: "This version can't be fetched now",
+      summary: `No extension in VS Code gives the viewer ${name}.`,
+      advice: [
+        "The extension that shows such files may be turned off, or still be starting. In a folder you haven't " +
+          "trusted, VS Code's own Git support is off.",
+        "Then Retry.",
+      ],
+    },
+    permission: {
+      title: "You don't have permission to read this version",
+      summary: `VS Code wasn't allowed to read ${name}.`,
+      advice: ["Check that you are signed in where the file is kept, and may read it. Then Retry."],
+    },
+    unknown: {
+      title: "This version couldn't be fetched",
+      summary: `VS Code failed to get ${name}.`,
+      advice: ["Retry.", "If it fails again, Report Issue, with the lines Show Logs shows."],
+      actions: [RETRY, SHOW_LOGS, REPORT_ISSUE],
+    },
+    copy: {
+      title: "This version couldn't be written to a temporary file",
+      summary:
+        `The viewer reads ${name} from a temporary copy, and writing it failed` +
+        `${cause?.code ? `. The system said ${cause.code}` : ""}.`,
+      advice: ["Check that there is room on the disk your temporary folder is on, and that you may write there. Then Retry."],
+    },
+    copyGone: {
+      title: "The viewer's copy of this version can't be read any more",
+      summary: `The viewer reads ${name} from a temporary copy, which another program has deleted, changed or locked.`,
+      advice: ["Retry gets the version again."],
+      actions: [FETCH_AGAIN, SHOW_LOGS],
+      dataOnly: true,
+    },
+  };
+  return failure("version", { detail: cause?.message ?? null, ...parts[problem] });
 }
 
 /**

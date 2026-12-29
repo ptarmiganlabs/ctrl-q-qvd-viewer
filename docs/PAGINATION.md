@@ -61,6 +61,18 @@ An open editor follows its file, and says when a reload has stored it again. Not
 - **An error page** is made again by itself once the file is there and can be read.
 - **Not followed:** an editor on a URI that isn't `file:`, such as an older version from source control, and any editor whose tab isn't shown. A hidden tab looks when it is shown. Closing the editor ends the watcher, the looks and the listeners.
 
+## Files that aren't on disk
+
+VS Code opens an older Git revision with a `git:` URI, and other extensions have schemes of their own. The path in such a URI is another file's, for Git the working copy's, so reading it would show the wrong rows without a word. qvdjs reads by path only. The viewer therefore asks VS Code for the URI's own bytes, and reads them from a temporary copy (`src/shownVersion.mjs`).
+
+- **One step:** the page before stays, with its rows served from its own copy, until the new copy's header has been read. Then the page, the copy and the page server's open file change together. A request that is still on its way from the old page gets no answer, as the new page numbers its requests afresh.
+- **Who holds a copy:** the page server while its file is open, and an export or a profiling run from its start to its end. A copy is deleted once its editor has moved on and nobody holds it.
+- **Memory:** VS Code hands over a file whole. Git's output takes a little over twice the file's size at its peak: 1.2 GB for 0.5 GB, and 4.7 GB for 2.2 GB. So a version over 1 GiB is refused, and so is one that 2.5 times its size wouldn't fit in the memory left. Those of 64 MiB or more are fetched one at a time, until their bytes are written. A fetch can't be stopped, only left, so one that hangs holds up large ones only, and those for no more than 5 seconds once its editor is closed.
+- **A slow fetch:** VS Code shows nothing of an editor until the extension has set it up, so after 0.3 seconds the editor gets a page that says what it waits for.
+- **The copies** (`src/versionCopies.mjs`) are in a folder of the extension host's own in the system's temporary folder, `ctrl-q-qvd-viewer-<pid>-XXXXXX`, with mode 0700 and the files 0600. The folder is deleted when the extension stops. One left by a crash is deleted the next time the extension starts in any window: its process no longer runs, and it is a real folder that belongs to this user.
+- **What the user is told** names the version, such as `sales.qvd (HEAD~1)`, and never the copy's path (`src/shownFile.mjs`). qvdjs's and the system's messages are cleaned of it.
+- **Not read:** Git LFS files, for which Git gives only a pointer, and what a `textconv` filter makes of a file, which Git's extension asks for: such a filter changes the bytes, and the file then reads as damaged.
+
 ## Settings
 
 - `ctrl-q-qvd-viewer.pageSize`: rows a page shows (default 100, from 10 to 1,000). The grid also offers 25, 50, 100, 250, 500 and 1,000 below the table. A new value reaches open editors at once, or when their tab is shown, with `{command: "pageSize", size, sizes}`. The first row shown stays in view, and a size the user picked below the table stays as it is.
