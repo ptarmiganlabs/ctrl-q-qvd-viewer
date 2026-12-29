@@ -17,6 +17,42 @@
 const ANSWER_MS = 5000;
 
 /**
+ * What the notice says of a file on disk, and of a version that isn't on disk, such as
+ * HEAD's. The page of a version is served from the viewer's own copy of it, so other rows,
+ * searches and sorts need no refresh.
+ */
+const FILE_TEXTS = {
+  onDisk: {
+    button: "Show the file as it is on disk now",
+    changed:
+      "This file has changed on disk. The page shows it as it was before. " +
+      "Other rows, searches and sorts need a refresh.",
+    clears: "Refreshing clears the profiling results, as they describe the old file.",
+    writing: "This file is being written. The page shows it as it was before.",
+    incomplete:
+      "This file has changed on disk, but it isn't complete, or can't be opened. " +
+      "The page shows it as it was before. Refresh looks at it again.",
+    gone:
+      "This file isn't there any more, or can't be reached. The page shows it as it was before. " +
+      "Refresh looks for it again.",
+    same: "This file hasn't changed since it was read.",
+  },
+  version: {
+    button: "Show this version as it is now",
+    changed:
+      "This version has changed, such as after a commit. The page still shows the one it read, " +
+      "and its searches, exports and profiling use that one too.",
+    clears: "Refreshing clears the profiling results, as they describe the old one.",
+    writing: "This version is changing. The page still shows the one it read.",
+    incomplete: "This version has changed, but the new one can't be shown. The page still shows the one it read.",
+    gone:
+      "This version isn't there any more, or can't be reached now. The page still shows the one it read. " +
+      "Refresh looks for it again.",
+    same: "This version hasn't changed since it was read.",
+  },
+};
+
+/**
  * Create the page's notice about its file, and its Refresh button
  * @param {object} options
  * @param {HTMLElement} options.element - Where the notice goes
@@ -25,6 +61,7 @@ const ANSWER_MS = 5000;
  * @param {function(): object} options.keep - What to put back on the new page, as whatToKeep() gives it
  * @param {function(): boolean} options.hasResults - Whether the page shows profiling results
  * @param {function(): void} options.onShown - Called when the file turns out to be the one shown
+ * @param {boolean} [options.isVersion] - Whether the page shows a version that isn't on disk
  * @param {function(function(), number): *} [options.defer] - Runs a function later, setTimeout unless a test says otherwise
  * @returns {{handleMessage: function(object): boolean, refresh: function(): void, setProfiling: function(boolean): void, update: function(): void}}
  *   handleMessage takes a message from the extension, and says whether it was the
@@ -35,9 +72,12 @@ const ANSWER_MS = 5000;
 function createFileNotice(options) {
   const { element, button, vscode, keep, hasResults, onShown } = options;
   const defer = options.defer || setTimeout;
+  const texts = options.isVersion ? FILE_TEXTS.version : FILE_TEXTS.onDisk;
 
   // What the file is, once it isn't the one shown: a state of the extension's
   let state = null;
+  // Why it can't be shown, when the extension has said so
+  let reason = "";
   // Whether the user has asked for the file as it is now, and no answer has come yet
   let asked = false;
   let profiling = false;
@@ -51,7 +91,7 @@ function createFileNotice(options) {
     button.disabled = asked || profiling;
     button.title = profiling
       ? "Wait for profiling to finish, or cancel it, before you refresh"
-      : "Show the file as it is on disk now";
+      : texts.button;
   }
 
   /**
@@ -103,29 +143,16 @@ function createFileNotice(options) {
     updateButton();
     switch (state) {
       case "changed":
-        say(
-          "This file has changed on disk. The page shows it as it was before. " +
-            "Other rows, searches and sorts need a refresh." +
-            (hasResults() ? " Refreshing clears the profiling results, as they describe the old file." : ""),
-          "Refresh"
-        );
+        say(texts.changed + (hasResults() ? " " + texts.clears : ""), "Refresh");
         break;
       case "writing":
-        say("This file is being written. The page shows it as it was before.");
+        say(texts.writing);
         break;
       case "incomplete":
-        say(
-          "This file has changed on disk, but it isn't complete, or can't be opened. " +
-            "The page shows it as it was before. Refresh looks at it again.",
-          "Refresh"
-        );
+        say(texts.incomplete + (reason ? " " + reason : ""), "Refresh");
         break;
       case "gone":
-        say(
-          "This file isn't there any more, or can't be reached. The page shows it as it was before. " +
-            "Refresh looks for it again.",
-          "Refresh"
-        );
+        say(texts.gone, "Refresh");
         break;
       default:
         say("");
@@ -156,8 +183,9 @@ function createFileNotice(options) {
   /**
    * Take what the extension says the file is now
    * @param {string} now - The state
+   * @param {string} [why] - For incomplete: why it can't be shown
    */
-  function take(now) {
+  function take(now, why) {
     const wasAsked = asked;
     asked = false;
     if (now === "same" && !wasAsked && state === null) {
@@ -167,6 +195,7 @@ function createFileNotice(options) {
       return;
     }
     state = now === "same" ? null : now;
+    reason = why || "";
     if (now === "changed" && !profiling && wasAsked) {
       refresh();
       return;
@@ -175,7 +204,7 @@ function createFileNotice(options) {
     if (now === "same") {
       onShown();
       if (wasAsked) {
-        answer("This file hasn't changed since it was read.");
+        answer(texts.same);
       }
     }
   }
@@ -187,7 +216,7 @@ function createFileNotice(options) {
     handleMessage: function (message) {
       switch (message && message.command) {
         case "fileState":
-          take(message.state);
+          take(message.state, message.text);
           return true;
         case "refreshAsked":
           refresh();

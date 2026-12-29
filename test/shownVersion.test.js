@@ -18,6 +18,8 @@ let QvdReader;
 let createCopies;
 let createPageServer;
 let describeFailure;
+let followedVersion;
+let GONE;
 let openVersion;
 let setupMessageHandler;
 let versionNameOf;
@@ -36,6 +38,22 @@ function later() {
   const parts = {};
   parts.promise = new Promise((resolve, reject) => Object.assign(parts, { resolve, reject }));
   return parts;
+}
+
+/**
+ * An event of VS Code's
+ * @returns {{event: Function, fire: function(*): void, listeners: Set<Function>}} It, and what fires it
+ */
+function fakeEvent() {
+  const listeners = new Set();
+  return {
+    listeners,
+    event: (listener) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+    fire: (what) => listeners.forEach((listener) => listener(what)),
+  };
 }
 
 /**
@@ -67,6 +85,8 @@ suite("Shown Version Test Suite", () => {
     ({ createCopies } = await import("../src/versionCopies.mjs"));
     ({ createPageServer } = await import("../src/webview/pageServer.mjs"));
     ({ describeFailure } = await import("../src/webview/readFailure.mjs"));
+    ({ followedVersion } = await import("../src/followedVersion.mjs"));
+    ({ GONE } = await import("../src/fileWatch.mjs"));
     ({ setupMessageHandler } = await import("../src/webview/messageHandler.mjs"));
     ({ openVersion, versionNameOf, MOST_BYTES } = await import("../src/shownVersion.mjs"));
     await vscode.extensions.getExtension("ptarmiganlabs.ctrl-q-qvd-viewer").activate();
@@ -322,6 +342,144 @@ suite("Shown Version Test Suite", () => {
     });
   });
 
+  suite("What is followed", () => {
+    const gitUri = (ref, scheme = "git") =>
+      vscode.Uri.file("/repository/data.qvd").with({ scheme, query: JSON.stringify({ path: "/repository/data.qvd", ref }) });
+
+    test("A commit's version never changes, so only others are followed", () => {
+      const isFollowed = (ref, scheme) => {
+        const followed = followedVersion({ vscode, uri: gitUri(ref, scheme) });
+        followed?.dispose();
+        return followed !== null;
+      };
+      for (const ref of [HASH, `${HASH}^`, `${HASH}~2^`, HASH + HASH.slice(0, 24)]) {
+        assert.strictEqual(isFollowed(ref), false, ref);
+      }
+      // A branch may be called what a short hash looks like
+      for (const ref of ["HEAD", "HEAD~1", "main", "", "~", ":1", "abcdef0", `${HASH}0`, "stash@{0}"]) {
+        assert.strictEqual(isFollowed(ref), true, ref);
+      }
+      assert.strictEqual(isFollowed("abcdef0", "gitlens"), false);
+      assert.strictEqual(isFollowed("HEAD", "gitlens"), true);
+    });
+
+    test("Git's extension is asked for the file's hash, and heard when its repository changes", async () => {
+      const opened = fakeEvent();
+      const changed = fakeEvent();
+      const asked = [];
+      const objects = { "": "in the index", HEAD: "in HEAD", ":2": "ours" };
+      const repository = {
+        rootUri: vscode.Uri.file("/repository"),
+        state: { onDidChange: changed.event },
+        getObjectDetails: async (treeish, filePath) => {
+          asked.push([treeish, filePath]);
+          if (!objects[treeish]) {
+            throw new Error("Unknown path");
+          }
+          return { mode: "100644", object: objects[treeish], size: 1 };
+        },
+      };
+      let repositories = [];
+      const found = fakeEvent();
+      const shut = fakeEvent();
+      const git = {
+        state: "uninitialized",
+        onDidChangeState: found.event,
+        onDidOpenRepository: opened.event,
+        onDidCloseRepository: shut.event,
+        getRepository: () => repositories[0] ?? null,
+      };
+      const api = {
+        Uri: vscode.Uri,
+        extensions: { getExtension: () => ({ activate: async () => ({ getAPI: () => git }) }) },
+      };
+      const follow = (ref) => followedVersion({ vscode: api, uri: gitUri(ref) });
+      const head = follow("HEAD");
+      let woken = 0;
+      head.onChange(() => woken++);
+      // As in a window that is being restored: it waits for the extension, as reading does
+      let answer = null;
+      const first = head.version().then((version) => (answer = version));
+      await until(() => found.listeners.size === 1, "that it waits");
+      assert.strictEqual(answer, null);
+      git.state = "initialized";
+      found.fire(git.state);
+      assert.strictEqual(await first, GONE);
+      assert.strictEqual(found.listeners.size, 0);
+      // A repository opened later
+      repositories = [repository];
+      opened.fire();
+      assert.strictEqual(woken, 1);
+      assert.strictEqual(await head.version(), "in HEAD");
+      await head.version();
+      assert.strictEqual(changed.listeners.size, 1, "it listens once");
+      changed.fire();
+      assert.strictEqual(woken, 2);
+      assert.deepStrictEqual(asked[0], ["HEAD", vscode.Uri.file("/repository/data.qvd").fsPath]);
+      // Closed and opened again, the repository is another object, which tells of its own changes
+      const changedAgain = fakeEvent();
+      repositories = [{ ...repository, state: { onDidChange: changedAgain.event } }];
+      shut.fire(repository);
+      opened.fire();
+      await head.version();
+      woken = 0;
+      changedAgain.fire();
+      assert.strictEqual(woken, 1);
+      head.dispose();
+      for (const { listeners } of [opened, shut, changed, changedAgain]) {
+        assert.strictEqual(listeners.size, 0);
+      }
+      repositories = [repository];
+
+      const versions = {};
+      for (const ref of ["", "~", "~2", "no-such-branch"]) {
+        const followed = follow(ref);
+        versions[ref] = await followed.version();
+        followed.dispose();
+      }
+      assert.deepStrictEqual(versions, { "": "in the index", "~": "in the index", "~2": "ours", "no-such-branch": GONE });
+
+      // Closed before Git's extension has answered
+      const closed = follow("HEAD");
+      const asking = closed.version();
+      closed.dispose();
+      await asking;
+      assert.deepStrictEqual([opened.listeners.size, changed.listeners.size], [0, 0]);
+
+      // Turned off, as in a folder that isn't trusted
+      const off = followedVersion({
+        vscode: { Uri: vscode.Uri, extensions: { getExtension: () => undefined } },
+        uri: gitUri("HEAD"),
+      });
+      assert.strictEqual(await off.version(), GONE);
+
+      // A URI another extension made, which Git's can't read
+      const noPath = followedVersion({ vscode: api, uri: gitUri("main").with({ query: '{"ref":"main"}' }) });
+      assert.strictEqual(await noPath.version(), GONE);
+    });
+
+    test("Another file system's file goes by its size and time, or its size alone where the time tells nothing", async () => {
+      let file = { size: 10, mtime: 1 };
+      const follow = (stat) =>
+        followedVersion({ vscode: { workspace: { fs: { stat } } }, uri: vscode.Uri.parse("remote://host/a.qvd") });
+      const followed = follow(async () => file);
+      const first = await followed.version();
+      assert.strictEqual(await followed.version(), first);
+      file = { size: 10, mtime: 2 };
+      assert.notStrictEqual(await followed.version(), first);
+      file = null;
+      assert.strictEqual(await followed.version(), GONE);
+
+      let time = 0;
+      let size = 10;
+      const asked = follow(async () => ({ size, mtime: time++ }));
+      const before = await asked.version();
+      assert.strictEqual(await asked.version(), before);
+      size = 11;
+      assert.notStrictEqual(await asked.version(), before);
+    });
+  });
+
   suite("In an editor", () => {
     const SCHEME = "qvd-viewer-test";
     let files;
@@ -475,6 +633,9 @@ suite("Shown Version Test Suite", () => {
       for (const ref of ["HEAD~1", "HEAD", ""]) {
         rows[ref] = (await rowsOf(await editorOn(api.toGitUri(uri, ref)))).fileRows;
       }
+      // Before anything is committed below
+      const [, head] = open;
+      const last = await editorOn(api.toGitUri(uri, git("rev-parse", "HEAD").toString().trim()));
       rows.workingCopy = (await rowsOf(await editorOn(uri))).fileRows;
       const themes = await new QvdReader().readHeader(path.join(lego, "themes.qvd"));
       assert.deepStrictEqual(rows, { "HEAD~1": 135, HEAD: 11673, "": themes.totalRows, workingCopy: 135 });
@@ -484,6 +645,26 @@ suite("Shown Version Test Suite", () => {
       const missing = await editorOn(api.toGitUri(uri, "no-such-branch"));
       assert.strictEqual(kindOf(missing.pages[0]), "version");
       assert.match(missing.pages[0], /This version can&#0?39;t be found/);
+
+      // A commit's version never changes; HEAD's page is told of a commit made meanwhile, by
+      // whoever, and shows it when it is asked to
+      assert.ok(!last.pages[0].includes('id="refresh-btn"'));
+      assert.ok(head.pages[0].includes('id="refresh-btn"'));
+      const states = (panel) => panel.messages.filter(({ command }) => command === "fileState").map(({ state }) => state);
+      assert.deepStrictEqual(states(head), []);
+      git("commit", "-qm", "themes");
+      await until(() => states(head).at(-1) === "changed", "the commit");
+      assert.strictEqual(head.pages.length, 1);
+      assert.strictEqual((await rowsOf(head, { requestId: 2 })).fileRows, 11673, "its rows are still the old one's");
+      await head.send({ command: "showFile", keep: { tab: "schema" } });
+      assert.strictEqual(head.pages.length, 2);
+      assert.match(head.pages[1], /class="tab-button active" data-tab="schema"/);
+      assert.strictEqual((await rowsOf(head, { requestId: 3 })).fileRows, themes.totalRows);
+      assert.deepStrictEqual(states(last), []);
+      // The looks don't make Git's extension tell of a change, which would go on forever
+      const told = states(head).length;
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      assert.strictEqual(states(head).length, told);
     });
 
     test("One that takes a while says so, and then shows its rows or why not", async () => {
@@ -684,6 +865,8 @@ suite("Shown Version Test Suite", () => {
             assert.strictEqual((await rowsOf(panel, { requestId: 9 })).fileRows, 11673, how);
           }
           panel.close();
+          // A folder in the copy's place isn't the viewer's to delete
+          fs.rmSync(copy, { recursive: true, force: true });
         }
       }
       for (const query of ["damaged", "truncated", "none such"]) {
@@ -749,8 +932,178 @@ suite("Shown Version Test Suite", () => {
       await pages.close();
     });
 
-    test("An editor that isn't on a file on disk isn't followed, and has no Refresh", async () => {
-      files.set("still", fs.readFileSync(colors));
+    /**
+     * A version that moves when the test says so
+     * @param {string} query - Its name
+     * @param {Uint8Array} bytes - What it is first
+     * @returns {function(Uint8Array): void} Makes it another
+     */
+    function movingVersion(query, bytes) {
+      let mtime = 1;
+      files.set(query, () => bytes);
+      files.times.set(query, () => mtime);
+      return (next) => {
+        bytes = next;
+        mtime++;
+      };
+    }
+
+    /** What the panel's page was told of its file, in order */
+    const statesOf = (panel) => panel.messages.filter(({ command }) => command === "fileState");
+
+    test("Refresh in the middle of an export and a search changes neither, and keeps the user's place", async function () {
+      this.timeout(60_000);
+      const move = movingVersion('{"ref":"main"}', fs.readFileSync(colors));
+      const provider = newProvider();
+      const panel = await editorOn(files.uri(workingCopy(), '{"ref":"main"}'), provider);
+      assert.ok(panel.pages[0].includes('title="Show this version as it is now"'));
+      assert.match(panel.pages[0], /isVersion: true/);
+      const [firstCopy] = copiesNow();
+      const asked = later();
+      const answer = later();
+      saveTo = () => (asked.resolve(), answer.promise);
+      const exporting = panel.send({ command: "exportData", format: "csv" });
+      await asked.promise;
+
+      move(fs.readFileSync(sets));
+      panel.send({ command: "refresh" });
+      await until(() => statesOf(panel).at(-1)?.state === "changed", "that it has moved");
+      // Everything goes on from the copy: rows, a search, profiling
+      const rows = await rowsOf(panel, { requestId: 2 });
+      assert.deepStrictEqual([rows.command, rows.fileRows], ["pageRows", 135]);
+      await panel.send({ command: "page", requestId: 3, offset: 0, limit: 10, search: "Blue", headerKey: versionOf(panel.pages[0]) });
+      assert.strictEqual(panel.messages.at(-1).command, "pageRows");
+
+      await provider.refreshActive();
+      assert.strictEqual(panel.messages.at(-1).command, "refreshAsked");
+      await panel.send({ command: "showFile", keep: { tab: "lineage" } });
+      assert.strictEqual(panel.pages.length, 2);
+      assert.match(panel.pages[1], /class="tab-button active" data-tab="lineage"/);
+      assert.notStrictEqual(versionOf(panel.pages[1]), versionOf(panel.pages[0]));
+      assert.strictEqual((await rowsOf(panel, { requestId: 4 })).fileRows, 11673);
+      assert.ok(fs.existsSync(firstCopy), "the export holds it");
+      answer.resolve(path.join(dir, "exported.csv"));
+      await exporting;
+      assert.strictEqual(fs.readFileSync(path.join(dir, "exported.csv"), "utf8").split("\n").length, 136);
+      await until(() => !fs.existsSync(firstCopy), "the first copy's end");
+      assert.ok(!panel.messages.some(({ command }) => command === "pageStale"));
+    });
+
+    test("Profiling after the version has moved describes the one on the page", async function () {
+      this.timeout(60_000);
+      const move = movingVersion("moves", fs.readFileSync(colors));
+      const panel = await editorOn(files.uri(workingCopy(), "moves"));
+      move(fs.readFileSync(sets));
+      await panel.send({ command: "profileFields", fieldNames: ["name"] });
+      const { results } = panel.messages.find(({ command }) => command === "profilingResults");
+      assert.strictEqual(results.fields[0].totalRows, 135);
+      assert.ok(!panel.messages.some(({ command }) => command === "profilingStale"));
+    });
+
+    test("A version that can't be shown leaves the page as it was, and says why", async function () {
+      this.timeout(60_000);
+      const move = movingVersion("breaks", fs.readFileSync(colors));
+      const panel = await editorOn(files.uri(workingCopy(), "breaks"));
+      const refresh = async (state) => {
+        const before = statesOf(panel).length;
+        panel.send({ command: "refresh" });
+        await until(() => statesOf(panel).length > before, state);
+        assert.strictEqual(statesOf(panel).at(-1).state, state);
+      };
+      const damaged = Buffer.from("not a QVD");
+      const copies = copiesNow().length;
+      for (const [bytes, why] of [
+        [Buffer.from(LFS_POINTER), /only a pointer/],
+        [new Uint8Array(0), /nothing in it/],
+        [damaged, /damaged, or not a QVD/],
+      ]) {
+        move(bytes);
+        await refresh("changed");
+        await panel.send({ command: "showFile", keep: {} });
+        assert.match(statesOf(panel).at(-1).text, why);
+        // For good: asked again, it says so without another try
+        const { length } = files.reads;
+        await refresh("incomplete");
+        assert.match(statesOf(panel).at(-1).text, why);
+        assert.strictEqual(files.reads.length, length);
+      }
+      assert.strictEqual(panel.pages.length, 1);
+      assert.strictEqual((await rowsOf(panel, { requestId: 5 })).fileRows, 135);
+      assert.strictEqual(copiesNow().length, copies, "what couldn't be shown is gone");
+
+      // What stood in its way may pass
+      move(vscode.FileSystemError.Unavailable("later"));
+      files.times.set("breaks", () => 100);
+      await refresh("changed");
+      await panel.send({ command: "showFile", keep: {} });
+      assert.match(statesOf(panel).at(-1).text, /No extension/);
+      move(fs.readFileSync(sets));
+      await refresh("changed");
+      await panel.send({ command: "showFile", keep: {} });
+      assert.strictEqual(panel.pages.length, 2);
+      assert.strictEqual((await rowsOf(panel, { requestId: 6 })).fileRows, 11673);
+    });
+
+    test("Bytes that came once the version had moved say nothing about the one it was", async function () {
+      this.timeout(60_000);
+      let mtime = 1;
+      let give = () => fs.readFileSync(colors);
+      files.set("flips", () => give());
+      files.times.set("flips", () => mtime);
+      const panel = await editorOn(files.uri(workingCopy(), "flips"));
+      const last = () => statesOf(panel).at(-1);
+      mtime = 2;
+      give = () => ((mtime = 3), Buffer.from(LFS_POINTER));
+      panel.send({ command: "refresh" });
+      await until(() => last()?.state === "changed", "that it has moved");
+      await panel.send({ command: "showFile", keep: {} });
+      assert.match(last().text, /only a pointer/);
+      mtime = 2;
+      give = () => fs.readFileSync(sets);
+      const { length } = statesOf(panel);
+      panel.send({ command: "refresh" });
+      await until(() => statesOf(panel).length > length, "an answer");
+      assert.strictEqual(last().state, "changed");
+      await panel.send({ command: "showFile", keep: {} });
+      assert.strictEqual((await rowsOf(panel)).fileRows, 11673);
+    });
+
+    test("A version that can be told apart only once it was read isn't taken for another one", async function () {
+      this.timeout(60_000);
+      files.set("opens late", () => fs.readFileSync(colors));
+      files.times.set("opens late", () => {
+        // As Git's extension, which opens some repositories when a file of theirs is read
+        if (!files.reads.includes("opens late")) {
+          throw vscode.FileSystemError.FileNotFound();
+        }
+        return 1;
+      });
+      const panel = await editorOn(files.uri(workingCopy(), "opens late"));
+      assert.ok(isViewer(panel.pages[0]));
+      await panel.send({ command: "refresh" });
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.deepStrictEqual(statesOf(panel).map(({ state }) => state), ["same"]);
+    });
+
+    test("A page that says why a version can't be shown is made again once the version is another", async function () {
+      this.timeout(60_000);
+      const move = movingVersion("mended", Buffer.from(LFS_POINTER));
+      const panel = await editorOn(files.uri(workingCopy(), "mended"));
+      assert.match(panel.pages[0], /kept in Git LFS/);
+      const { length } = files.reads;
+      // Nothing happens to it by itself
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      assert.deepStrictEqual([panel.pages.length, files.reads.length], [1, length]);
+      move(fs.readFileSync(colors));
+      panel.show(false);
+      panel.show(true);
+      await until(() => panel.pages.length === 2, "the page");
+      assert.strictEqual((await rowsOf(panel)).fileRows, 135);
+    });
+
+    test("A commit's version isn't followed, and has no Refresh", async () => {
+      const query = JSON.stringify({ ref: HASH });
+      files.set(query, fs.readFileSync(colors));
       let watchers = 0;
       const { createFileSystemWatcher } = vscode.workspace;
       vscode.workspace.createFileSystemWatcher = (...args) => {
@@ -759,8 +1112,9 @@ suite("Shown Version Test Suite", () => {
       };
       try {
         const provider = newProvider();
-        const panel = await editorOn(files.uri(workingCopy(), "still"), provider);
+        const panel = await editorOn(files.uri(workingCopy(), query), provider);
         assert.strictEqual(watchers, 0);
+        assert.match(panel.pages[0], /data\.qvd \(0123456\), read/);
         assert.ok(!panel.pages[0].includes('id="refresh-btn"'));
         for (const message of [{ command: "refresh" }, { command: "showFile", keep: {} }, { command: "fileState" }]) {
           await panel.send(message);
@@ -768,7 +1122,7 @@ suite("Shown Version Test Suite", () => {
         assert.strictEqual(panel.pages.length, 1);
         assert.ok(!panel.messages.some(({ command }) => command === "fileState"));
         await provider.refreshActive();
-        assert.match(told.at(-1), /doesn't show a file on disk/);
+        assert.match(told.at(-1), /never changes, so there is nothing to refresh/);
       } finally {
         vscode.workspace.createFileSystemWatcher = createFileSystemWatcher;
       }

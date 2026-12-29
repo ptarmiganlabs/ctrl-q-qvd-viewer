@@ -90,19 +90,28 @@ function shownText(text, longest = LONGEST_NAME) {
 }
 
 /**
+ * The ref a URI names, as Git's extension and GitLens write one
+ * @param {{query: string}} uri - The URI
+ * @returns {string|null} Such as "HEAD~1", or "" for the index; null when it names none
+ */
+export function refOf(uri) {
+  try {
+    const { ref } = JSON.parse(uri.query);
+    return typeof ref === "string" ? ref : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The version a URI names, as Git's extension calls it
  * @param {{scheme: string, query: string}} uri - The URI
  * @returns {string|null} Such as "HEAD~1", "Index" or a commit's first seven digits; null
  *   when the URI names none
  */
 export function versionNameOf(uri) {
-  let ref;
-  try {
-    ({ ref } = JSON.parse(uri.query));
-  } catch {
-    return null;
-  }
-  if (typeof ref !== "string") {
+  const ref = refOf(uri);
+  if (ref === null) {
     return null;
   }
   const name = uri.scheme === "git" ? (GIT_NAMES.get(ref) ?? ref) : ref;
@@ -128,23 +137,36 @@ function lfsPointerOf(bytes) {
 }
 
 /**
- * Settle as a fetch does, or reject once it is given up
- * @param {Promise<FetchedVersion>} fetching - The fetch
+ * Settle as a promise does, or reject once it is given up
+ * @param {Promise<*>} asked - The promise
  * @param {AbortSignal} signal - Gives it up
- * @returns {Promise<FetchedVersion>} As the fetch, or rejected with the signal's reason. A
- *   copy made after that is dropped.
+ * @param {function(*): void} [drop] - Given what comes after that
+ * @returns {Promise<*>} As the promise, or rejected with the signal's reason
  */
-function untilGivenUp(fetching, signal) {
+export function untilGivenUp(asked, signal, drop = () => {}) {
   return new Promise((resolve, reject) => {
     const giveUp = () => reject(signal.reason);
     if (signal.aborted) {
       giveUp();
     }
     signal.addEventListener("abort", giveUp, { once: true });
-    fetching
-      .then((fetched) => (signal.aborted ? fetched.drop() : resolve(fetched)), reject)
+    asked
+      .then((result) => (signal.aborted ? drop(result) : resolve(result)), reject)
       .finally(() => signal.removeEventListener("abort", giveUp));
   });
+}
+
+/**
+ * Whether what couldn't be shown never can be: it is the version's own bytes that can't, not
+ * what was done with them
+ * @param {Error} error - Why it couldn't
+ * @returns {boolean} Whether it is
+ */
+export function isRefusedForGood(error) {
+  if (error instanceof VersionError) {
+    return ["empty", "lfs"].includes(error.problem) || (error.problem === "large" && error.leftBytes === null);
+  }
+  return error?.name === "QvdCorruptedError" || error?.name === "QvdParseError";
 }
 
 /**
@@ -324,7 +346,8 @@ export function openVersion({ vscode, uri, signal, copies = extensionCopies, mos
       attempt = new AbortController();
       return AbortSignal.any([attempt.signal, signal]);
     },
-    fetch: (attemptSignal, onSize) => untilGivenUp(fetchNow(attemptSignal, onSize), attemptSignal),
+    fetch: (attemptSignal, onSize) =>
+      untilGivenUp(fetchNow(attemptSignal, onSize), attemptSignal, (fetched) => fetched.drop()),
     use(next, nextKey = null) {
       const before = current;
       current = next;

@@ -1313,7 +1313,9 @@ export function getHtmlForWebview(header, webview, context) {
             <div class="header-buttons">
                 ${
                   canRefresh
-                    ? html`<button class="header-button" id="refresh-btn" title="Show the file as it is on disk now">🔄 Refresh</button>`
+                    ? html`<button class="header-button" id="refresh-btn" title="${
+                        source ? "Show this version as it is now" : "Show the file as it is on disk now"
+                      }">🔄 Refresh</button>`
                     : ""
                 }
                 <div class="export-dropdown">
@@ -1814,6 +1816,7 @@ export function getHtmlForWebview(header, webview, context) {
                     element: document.getElementById('file-notice'),
                     button: refreshBtn,
                     vscode,
+                    isVersion: ${scriptJson(source !== "")},
                     keep: () => whatToKeep(dataGrid),
                     hasResults: () => currentProfilingResults !== null,
                     onShown: () => dataGrid?.fileIsShown()

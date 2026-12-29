@@ -75,11 +75,13 @@ function fakePanel() {
  * @param {object} vscode - VS Code's API
  * @param {string} scheme - The scheme
  * @returns {object} The files, by their URI's query: set(query, bytes), where bytes may be an
- *   error to throw, or a function that gives either; uri(filePath, query); reads: the queries
- *   read; dispose()
+ *   error to throw, or a function that gives either; times, a function for each query that
+ *   gives when it last changed, 0 without; uri(filePath, query); reads: the queries read;
+ *   dispose()
  */
 function filesNotOnDisk(vscode, scheme) {
   const files = new Map();
+  const times = new Map();
   const reads = [];
   const give = async ({ query }) => {
     const file = files.get(query);
@@ -101,7 +103,7 @@ function filesNotOnDisk(vscode, scheme) {
       onDidChangeFile: () => ({ dispose: () => {} }),
       watch: () => ({ dispose: () => {} }),
       // No size, as some file systems give none, so that only the bytes count
-      stat: async () => ({ type: vscode.FileType.File, ctime: 0, mtime: 0, size: 0 }),
+      stat: async ({ query }) => ({ type: vscode.FileType.File, ctime: 0, mtime: times.get(query)?.() ?? 0, size: 0 }),
       readFile: async (uri) => {
         reads.push(uri.query);
         return give(uri);
@@ -116,6 +118,7 @@ function filesNotOnDisk(vscode, scheme) {
   );
   return {
     reads,
+    times,
     set: (query, bytes) => files.set(query, bytes),
     uri: (filePath, query) => vscode.Uri.file(filePath).with({ scheme, query }),
     dispose: () => registration.dispose(),

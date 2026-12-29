@@ -4,8 +4,8 @@
  * src/fileWatch.mjs says what the file is now; this module gives it its reasons to look,
  * from VS Code, and takes what it finds to the page, which src/webview/client/fileState.js
  * shows. The messages are:
- * - to the page, {command: "fileState", state, version}: what a look found, as
- *   fileWatch.mjs's FileState says it;
+ * - to the page, {command: "fileState", state, version, text}: what a look found, as
+ *   fileWatch.mjs's FileState says it; text, why a version that isn't on disk can't be shown;
  * - to the page, {command: "refreshAsked"}: the user ran the Refresh command;
  * - from the page, {command: "fileState"}: it has loaded, and asks what was told before;
  * - from the page, {command: "refresh"}: the user asked for the file as it is now;
@@ -15,8 +15,10 @@
  * A page that says why the file can't be read has nothing to lose, so the file is shown
  * there as soon as it can be, without a word.
  *
- * Only a file on disk is followed: an editor on another kind of URI, such as Git's
- * older revision of a file, has no follower, as the path it gives isn't what it shows.
+ * A version that isn't on disk, such as HEAD's, is followed by what followedVersion.mjs
+ * finds it to be. Its page is served from a copy, which stays right when the version moves,
+ * so nothing but the notice comes of that: rows, exports and profiling go on. A commit's
+ * version never changes, and its editor has no follower.
  */
 import { createFileWatch, fileOnDisk } from "../fileWatch.mjs";
 import logger from "../logger.mjs";
@@ -42,7 +44,8 @@ export function pathToWatch(filePath, realPath, platform = process.platform) {
  * Follow the file one editor shows
  * @param {object} options
  * @param {object} options.vscode - The VS Code API
- * @param {string} options.filePath - The file
+ * @param {string} options.filePath - The file; for one that isn't on disk, what the log calls it
+ * @param {import('../followedVersion.mjs').FollowedVersion} [options.file] - One that isn't on disk
  * @param {object} options.webviewPanel - The editor's panel
  * @param {AbortSignal} options.signal - Aborted once the editor is closed
  * @param {function({keep?: object, onlyVersion?: string}): Promise<void>} options.showFile - Shows
@@ -56,12 +59,16 @@ export function pathToWatch(filePath, realPath, platform = process.platform) {
  *
  * @typedef {object} FileFollower
  * @property {function(): Promise<string>} version - The version of the file now, for shown()
- * @property {function(string, {failed?: boolean}): void} shown - The page is made: from this version
- *   of the file, or, with failed, to say why this version can't be read
+ * @property {function(string, {failed?: boolean, forGood?: boolean}): void} shown - The page is
+ *   made: from this version of the file, or, with failed, to say why this version can't be
+ *   read; forGood, that a version that isn't on disk never can be
  * @property {function(): Promise<string>} compare - What the file is now, next to the version
  *   shown: "same", "changed", "gone" or "locked"
  * @property {function(): void} wake - The file may have changed
  * @property {function(): void} startOver - What was told no longer holds: look again
+ * @property {function(string, string, boolean): void} notShown - The page asked for this version
+ *   of a file that isn't on disk, and stays as it is: why, in words, and whether that is so
+ *   for good
  * @property {function(): void} foundChanged - A page of rows found another version: the page is
  *   told what the file is, even if that turns out to be the version shown
  * @property {function(object): Promise<void>} take - Takes a message from the page
@@ -69,13 +76,25 @@ export function pathToWatch(filePath, realPath, platform = process.platform) {
  * @property {function(boolean): void} visible - Whether the editor's tab is shown
  * @property {function(): void} dispose - Stop following
  */
-export function createFileFollower({ vscode, filePath, webviewPanel, signal, showFile, onDiffers, onLocked, clock }) {
+export function createFileFollower({
+  vscode,
+  filePath,
+  file: notOnDisk = null,
+  webviewPanel,
+  signal,
+  showFile,
+  onDiffers,
+  onLocked,
+  clock,
+}) {
   let watcher = null;
   let watched = null;
   // Whether the page says why the file can't be read
   let failed = false;
   let hidden = false;
   let disposed = false;
+  // Why versions that aren't on disk couldn't be shown
+  const reasons = new Map();
 
   /**
    * Hear VS Code's events for the file at this path, and no longer those for another
@@ -101,8 +120,9 @@ export function createFileFollower({ vscode, filePath, webviewPanel, signal, sho
     }
   }
 
-  const file = fileOnDisk(filePath, (realPath) => watchPath(pathToWatch(filePath, realPath)));
+  const file = notOnDisk ?? fileOnDisk(filePath, (realPath) => watchPath(pathToWatch(filePath, realPath)));
   const watch = createFileWatch({ file, onState: tell, onDiffers, onLocked, clock });
+  notOnDisk?.onChange(watch.wake);
   const focus = vscode.window.onDidChangeWindowState?.((state) => {
     if (state.focused) {
       watch.wake();
@@ -139,12 +159,21 @@ export function createFileFollower({ vscode, filePath, webviewPanel, signal, sho
   }
 
   /**
+   * Post what a look found to the page
+   * @param {import('../fileWatch.mjs').FileState} state - What
+   */
+  function postState(state) {
+    const text = state.state === "incomplete" ? reasons.get(state.version) : undefined;
+    post({ command: "fileState", ...state, ...(text && { text }) });
+  }
+
+  /**
    * Take what a look found to the page
    * @param {import('../fileWatch.mjs').FileState} state - What
    */
   function tell(state) {
     if (!failed) {
-      post({ command: "fileState", ...state });
+      postState(state);
     } else if (state.state === "changed" || state.state === "gone" || state.state === "incomplete") {
       logger.log(`${filePath} is ${state.state}, so its error page is made again`);
       show();
@@ -159,14 +188,14 @@ export function createFileFollower({ vscode, filePath, webviewPanel, signal, sho
   function tellAgain() {
     const state = watch.told();
     if (!failed && state) {
-      post({ command: "fileState", ...state });
+      postState(state);
     }
   }
 
   return {
     async version() {
       const version = await file.version();
-      if (watched === null) {
+      if (watched === null && !notOnDisk) {
         // It has no real path, as there is no such file: VS Code hears of it once it is made
         watchPath(pathToWatch(filePath, null));
       }
@@ -174,11 +203,21 @@ export function createFileFollower({ vscode, filePath, webviewPanel, signal, sho
     },
     shown(version, options = {}) {
       failed = Boolean(options.failed);
+      if (options.forGood) {
+        notOnDisk?.refuse(version);
+      }
       watch.shown(version, options);
     },
     compare: watch.compare,
     wake: watch.wake,
     startOver: watch.startOver,
+    notShown(version, why, forGood) {
+      reasons.set(version, why);
+      if (forGood) {
+        notOnDisk?.refuse(version);
+      }
+      watch.notShown(version);
+    },
     foundChanged() {
       watch.look({ answer: true });
     },
@@ -223,6 +262,7 @@ export function createFileFollower({ vscode, filePath, webviewPanel, signal, sho
       watch.stop();
       watcher?.dispose();
       focus?.dispose();
+      notOnDisk?.dispose();
     },
   };
 }

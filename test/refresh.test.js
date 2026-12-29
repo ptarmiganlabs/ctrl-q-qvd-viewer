@@ -589,11 +589,6 @@ suite("Refresh Test Suite", () => {
       assert.ok(editor.panel.pages.length > pages);
       assert.ok(!isViewer(editor.panel.pages.at(-1)));
 
-      editor.panel.active = false;
-      await editorOn(vscode.Uri.file(filePath).with({ scheme: "git" }), provider);
-      await provider.refreshActive();
-      assert.match(infos.at(-1), /doesn't show a file on disk/);
-
       open.splice(0).forEach(({ panel }) => panel.close());
       infos.length = 0;
       await provider.refreshActive();

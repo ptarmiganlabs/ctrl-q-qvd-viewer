@@ -2,13 +2,14 @@ import * as vscode from "vscode";
 import { stat } from "fs/promises";
 import QvdReader, { errorFacts } from "./qvdReader.mjs";
 import { shownFile } from "./shownFile.mjs";
-import { openVersion, shownSize } from "./shownVersion.mjs";
+import { isRefusedForGood, openVersion, shownSize, untilGivenUp } from "./shownVersion.mjs";
+import { followedVersion } from "./followedVersion.mjs";
 import { getErrorHtml } from "./webview/templates/errorTemplate.mjs";
 import { getLoadingHtml } from "./webview/templates/loadingTemplate.mjs";
 import { getHtmlForWebview } from "./webview/templates/mainTemplate.mjs";
 import { setupMessageHandler } from "./webview/messageHandler.mjs";
 import { createPageServer } from "./webview/pageServer.mjs";
-import { isLockedCode } from "./fileWatch.mjs";
+import { GONE, isLockedCode } from "./fileWatch.mjs";
 import { createFileFollower } from "./webview/fileFollower.mjs";
 import { checkedKeptView } from "./webview/keptView.mjs";
 import { PAGE_SIZE_SETTING, pageSize, pageSizeMessage } from "./webview/pageSize.mjs";
@@ -81,21 +82,29 @@ class QvdEditorProvider {
     const filePath = file.where;
     const show = (options = {}) =>
       version
-        ? this.showVersion(version, webviewPanel.webview, { ...options, signal: closed.signal, pages })
+        ? this.showVersion(version, webviewPanel.webview, { ...options, signal: closed.signal, pages, follower })
         : this.updateWebview(filePath, webviewPanel.webview, { ...options, signal: closed.signal, follower });
-    // Tells the page when its file changes on disk. Only a file on disk is followed.
-    const follower = file.onDisk
-      ? createFileFollower({
-          vscode,
-          filePath,
-          webviewPanel,
-          signal: closed.signal,
-          showFile: show,
-          onDiffers: () => pages.reset().catch((error) => logger.error(`Closing the old ${filePath} failed:`, error)),
-          // It may still be the file shown: a search that runs goes on, and its copy closes after it
-          onLocked: () => pages.rest().catch((error) => logger.error(`Resting ${filePath} failed:`, error)),
-        })
-      : null;
+    // Tells the page when its file changes on disk, or its version comes to be another file. A
+    // commit's version never does, and isn't followed. The pages of any version go on, as they
+    // are read from its copy.
+    const followed = version && followedVersion({ vscode, uri: document.uri });
+    const follower =
+      version && !followed
+        ? null
+        : createFileFollower({
+            vscode,
+            filePath,
+            file: followed,
+            webviewPanel,
+            signal: closed.signal,
+            showFile: show,
+            ...(!version && {
+              onDiffers: () =>
+                pages.reset().catch((error) => logger.error(`Closing the old ${filePath} failed:`, error)),
+              // It may still be the file shown: a search that runs goes on, and its copy closes after it
+              onLocked: () => pages.rest().catch((error) => logger.error(`Resting ${filePath} failed:`, error)),
+            }),
+          });
     // The Data tab's pages, from one open copy of the file, closed with the editor
     const pages = createPageServer({
       filePath: file,
@@ -225,7 +234,7 @@ class QvdEditorProvider {
       vscode.window.showInformationMessage("Open a QVD in Ctrl-Q QVD Viewer first, then refresh it.");
     } else if (!editor.follower) {
       vscode.window.showInformationMessage(
-        "This editor doesn't show a file on disk, such as when it shows an older version from source control, so there is nothing to refresh."
+        "This editor shows a commit's version of the file, which never changes, so there is nothing to refresh."
       );
     } else {
       await editor.follower.refreshAsked();
@@ -335,16 +344,23 @@ class QvdEditorProvider {
    * The page before it stays until the new one takes its place, which happens in one step:
    * the grid's pages are then read from the new copy, and the old one is deleted once
    * nothing reads it.
+   * The follower goes by which file the version was before it was fetched, so that one that
+   * moves meanwhile is found to have moved.
    * @param {import('./shownVersion.mjs').ShownVersion} version - The file
    * @param {object} webview - The webview to fill
    * @param {object} options
    * @param {AbortSignal} options.signal - Aborted once the editor is closed
    * @param {ReturnType<typeof createPageServer>} options.pages - Reads the grid's pages
+   * @param {import('./webview/fileFollower.mjs').FileFollower|null} [options.follower] - Follows
+   *   the version, unless it never changes
+   * @param {object} [options.keep] - What the page shown now holds, to put back on the new one
+   * @param {string} [options.onlyVersion] - As updateWebview() takes it. The page also stays
+   *   when that version can't be shown, and is told why.
    * @param {function(): void} [options.onLoading] - For an editor with no page yet: told once
    *   it has the one that says the file is being fetched, which takes a while
    * @returns {Promise<void>} Resolves once the page is set, or there is none to set
    */
-  async showVersion(version, webview, { signal, pages, onLoading }) {
+  async showVersion(version, webview, { signal, pages, follower, keep, onlyVersion, onLoading }) {
     const start = performance.now();
     const attempt = version.newAttempt();
     let sizeText = "";
@@ -362,19 +378,36 @@ class QvdEditorProvider {
         }
       }, LOADING_PAGE_MS);
 
+    let now = null;
     let fetched = null;
     let header = null;
     let failed = null;
+    // Whether this version never can be shown
+    let forGood = false;
     try {
+      now = follower && (await untilGivenUp(follower.version(), attempt));
+      if (onlyVersion && now !== onlyVersion) {
+        logger.log(`${version.where} changed again before it was shown`);
+        follower.startOver();
+        return;
+      }
       fetched = await version.fetch(attempt, (size) => {
         sizeText = `, ${shownSize(size)}`;
         if (waits) {
           showLoading();
         }
       });
+      if (now === GONE) {
+        // Git's extension opens a repository outside the open folders once a file of it is read
+        now = await untilGivenUp(follower.version(), attempt);
+      }
       header = await this.qvdReader.readHeader(fetched.path, { signal: attempt });
     } catch (error) {
       failed = error;
+      if (follower && isRefusedForGood(error)) {
+        // The bytes may be another version's, if it has moved since it was asked for
+        forGood = (await untilGivenUp(follower.version(), attempt).catch(() => null)) === now;
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -384,12 +417,19 @@ class QvdEditorProvider {
       return;
     }
 
-    pages.startOver().catch((error) => logger.error(`Closing the old copy of ${version.where} failed:`, error));
     if (failed) {
       fetched?.drop();
-      version.use(null);
       logger.error(`Error reading ${version.where}`, failed);
+    }
+    if (failed && onlyVersion) {
+      follower.notShown(now, describeFailure(failed, version).summary, forGood);
+      return;
+    }
+    pages.startOver().catch((error) => logger.error(`Closing the old copy of ${version.where} failed:`, error));
+    if (failed) {
+      version.use(null);
       this.showPage(webview, () => getErrorHtml(describeFailure(failed, version)), version, signal);
+      follower?.shown(now, { failed: true, forGood });
       return;
     }
     version.use(fetched, header.key);
@@ -401,7 +441,9 @@ class QvdEditorProvider {
             ...header,
             fileSize: fetched.size,
             pageSize: pageSize(vscode),
+            canRefresh: Boolean(follower),
             source: this.sourceOf(version, fetched),
+            kept: checkedKeptView(keep, header.columns),
           },
           webview,
           this.context
@@ -412,6 +454,7 @@ class QvdEditorProvider {
     if (!made) {
       version.use(null);
     }
+    follower?.shown(now, { failed: !made });
     logger.log(
       `⏱️ [TIMING] Header page for ${version.where}: ${(performance.now() - start).toFixed(0)}ms, ` +
         `${header.totalRows.toLocaleString()} rows`
