@@ -58,6 +58,11 @@ export async function activate(context) {
 
   context.subscriptions.push(openQvdCommand);
 
+  // Register command to show the file as it is now, in the QVD editor the user is in
+  context.subscriptions.push(
+    vscode.commands.registerCommand("ctrl-q-qvd-viewer.refresh", () => qvdEditorProvider.refreshActive())
+  );
+
   // Register command to show About page
   const aboutCommand = vscode.commands.registerCommand(
     "ctrl-q-qvd-viewer.about",

@@ -109,6 +109,9 @@ export function describeReadFailure(
         actions: [SHOW_LOGS],
       });
     case "EBUSY":
+    case "EAGAIN":
+      // macOS says EAGAIN for a file on a network share that another program holds, such
+      // as one Qlik is storing
       return lockedFailure(name, code, detail);
     case "EPERM":
       // Windows reports a file another program holds as EPERM as well as EBUSY,
@@ -285,7 +288,7 @@ function damagedFailure(name, detail, headerRead) {
 /**
  * A file another program holds
  * @param {string} name - The file's name
- * @param {string} code - EBUSY, or EPERM on Windows
+ * @param {string} code - EBUSY, EAGAIN on a network share, or EPERM on Windows
  * @param {string|null} detail - The system's message
  * @returns {ReadFailure} The failure
  */

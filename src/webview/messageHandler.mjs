@@ -6,6 +6,7 @@ import { describeTimeShifts } from "../exporters/zonedTimestamps.mjs";
 import { profileFile, generateQvsScript } from "../qvdProfiler.mjs";
 import { shownDate } from "../qvdTemporalAnalysis.mjs";
 import { failedRead, isReadError, readLanes } from "../qvdReader.mjs";
+import { pageSizeMessage } from "./pageSize.mjs";
 import { getVisualAnalysisHtml } from "./templates/visualAnalysisTemplate.mjs";
 import { markdownText } from "./templates/escaping.mjs";
 import { describeReadRefusal } from "../memoryGuard.mjs";
@@ -58,6 +59,8 @@ export function profilingFailure(error) {
  * @param {{servePage: Function, cancel: Function}|null} pages - Answers the Data tab's
  *   requests for pages, as createPageServer() makes it; null where nothing asks for them
  * @param {AbortSignal} [signal] - Aborted once the editor is closed, giving its reads up
+ * @param {import('./fileFollower.mjs').FileFollower|null} [follower] - Follows the file on
+ *   disk; null for an editor on anything else
  */
 export function setupMessageHandler(
   webviewPanel,
@@ -66,10 +69,17 @@ export function setupMessageHandler(
   context,
   updateWebviewFn,
   pages,
-  signal
+  signal,
+  follower
 ) {
   // One export or profiling run at a time in this editor, which the page shows as busy
   const jobs = createJobSlot();
+  // A closed editor's panel throws whatever it is asked, and there is no page left to tell
+  const post = (message) => {
+    if (!signal?.aborted) {
+      webviewPanel.webview.postMessage(message);
+    }
+  };
   const postJobState = () => {
     if (signal?.aborted) {
       return;
@@ -96,6 +106,9 @@ export function setupMessageHandler(
   };
   const stillRunning = () =>
     `${describeRunningJob(jobs.busy())}. Wait for it to finish, or cancel it, before you start another.`;
+  // Whether the file is another one than the page shows. A file that is gone, or that
+  // another program holds, fails to read, and says so itself.
+  const fileHasChanged = async () => (await follower?.compare()) === "changed";
   const progressOf = (title) => ({
     window: vscode.window,
     location: vscode.ProgressLocation.Notification,
@@ -153,8 +166,19 @@ export function setupMessageHandler(
         // replaces the page with why.
         await updateWebviewFn(filePath, webviewPanel.webview, { signal });
         break;
+      case "fileState":
+        // The page asks once it loads: it may load again long after it was made, such as
+        // when its editor is moved to another window
+        post(pageSizeMessage(vscode));
+        await follower?.take(message);
+        break;
+      case "refresh":
+      case "showFile":
+        // The file as it is now: see fileFollower.mjs
+        await follower?.take(message);
+        break;
       case "page":
-        // A page of the Data tab's grid; pageRows, pageFailed or pageCancelled answers it
+        // A page of the Data tab's grid; pageRows, pageFailed, pageCancelled or pageStale answers it
         await pages?.servePage(message);
         break;
       case "cancelPage":
@@ -174,6 +198,8 @@ export function setupMessageHandler(
           vscode.window.showWarningMessage(stillRunning());
           break;
         }
+        // It exports the file as it is now, which the page is told of if it is another one
+        follower?.wake();
         try {
           let maxRows = 0; // Default: export all rows
 
@@ -325,30 +351,44 @@ export function setupMessageHandler(
         const fieldNames = Array.isArray(message.fieldNames) ? message.fieldNames : [];
         const releaseJob = takeJob("profile");
         if (!releaseJob) {
-          webviewPanel.webview.postMessage({ command: "profilingError", error: stillRunning() });
+          post({ command: "profilingError", error: stillRunning() });
           break;
         }
         try {
-          const job = await withJobProgress(progressOf(`Profiling ${basename(filePath)}`), ({ signal: jobSignal, report }) => {
-            // Shown at once, and Cancel with it, as profiling asks nothing first and may
-            // wait for another large read to finish
-            report("Starting…");
-            return readLanes.large.run(
-              () =>
-                profileFile(filePath, fieldNames, {
-                  maxUniqueValues: message.maxUniqueValues || 1000,
-                  signal: jobSignal,
-                  onProgress: (progress) => report(() => describeProfileProgress(progress), progress.rows === 0),
-                }),
-              { signal: jobSignal }
-            );
-          });
-          if (job.cancelled) {
-            logger.log(`Profiling cancelled: ${filePath}`);
-            webviewPanel.webview.postMessage({ command: "profilingCancelled" });
+          // The results would describe another file than the rest of the page, and showing
+          // that file would clear them. It may change while profiling waits for its turn, too.
+          let hasChanged = await fileHasChanged();
+          const job = hasChanged
+            ? null
+            : await withJobProgress(progressOf(`Profiling ${basename(filePath)}`), ({ signal: jobSignal, report }) => {
+                // Shown at once, and Cancel with it, as profiling asks nothing first and may
+                // wait for another large read to finish
+                report("Starting…");
+                return readLanes.large.run(
+                  async () => {
+                    hasChanged = await fileHasChanged();
+                    return hasChanged
+                      ? null
+                      : profileFile(filePath, fieldNames, {
+                          maxUniqueValues: message.maxUniqueValues || 1000,
+                          signal: jobSignal,
+                          onProgress: (progress) => report(() => describeProfileProgress(progress), progress.rows === 0),
+                        });
+                  },
+                  { signal: jobSignal }
+                );
+              });
+          if (hasChanged) {
+            logger.log(`Profiling didn't start, because the file has changed: ${filePath}`);
+            post({ command: "profilingStale" });
             break;
           }
-          webviewPanel.webview.postMessage({
+          if (job.cancelled) {
+            logger.log(`Profiling cancelled: ${filePath}`);
+            post({ command: "profilingCancelled" });
+            break;
+          }
+          post({
             command: "profilingResults",
             results: job.value,
           });
@@ -357,7 +397,7 @@ export function setupMessageHandler(
             // The editor was closed: there is no page to tell
             logger.log(`Profiling given up, because its editor was closed: ${filePath}`);
           } else {
-            webviewPanel.webview.postMessage({
+            post({
               command: "profilingError",
               error: profilingFailure(error),
             });

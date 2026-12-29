@@ -300,6 +300,202 @@ suite("Page Test Suite", () => {
     await pages.close();
   });
 
+  test("A page that fails once its file has changed is stale, whatever it failed with, and other failures are told", async () => {
+    // How a file being written again may fail to read, and what it is by then
+    const short = Object.assign(new Error("The file is shorter than its header says"), { name: "QvdCorruptedError" });
+    const missing = Object.assign(new Error("no such file"), { code: "ENOENT" });
+    const held = Object.assign(new Error("in use"), { code: "EBUSY" });
+    const viewers = new TypeError("Cannot read properties of undefined");
+    for (const [error, now, command] of [
+      [short, "changed", "pageStale"],
+      [missing, "gone", "pageStale"],
+      [new FileChangedError("a.qvd"), "same", "pageStale"],
+      [short, "same", "pageFailed"],
+      [held, "locked", "pageFailed"],
+      // The viewer's own failure isn't put down to the file
+      [viewers, "changed", "pageFailed"],
+    ]) {
+      const messages = [];
+      let found = 0;
+      let closes = 0;
+      const pages = createPageServer({
+        filePath: "a.qvd",
+        webview: recordingWebview(messages),
+        follower: { compare: async () => now, foundChanged: () => found++ },
+        onFileChanged: async () => assert.fail("the page is told, not made again"),
+        openPager: async () => ({
+          page: async () => {
+            throw error;
+          },
+          close: async () => closes++,
+        }),
+      });
+      await pages.servePage({ requestId: 1, offset: 0, limit: 100 });
+      const what = `${error.message}, ${now}`;
+      assert.deepStrictEqual(messages.map((message) => [message.command, message.requestId]), [[command, 1]], what);
+      // The grid is answered, and then the page is told what the file is
+      assert.deepStrictEqual([found, closes], command === "pageStale" ? [1, 1] : [0, 0], what);
+      await pages.close();
+    }
+  });
+
+  test("A page superseded or closed while its failure is looked into isn't answered", async () => {
+    for (const closing of [false, true]) {
+      const messages = [];
+      let compared;
+      let asked;
+      const comparing = new Promise((resolve) => (asked = resolve));
+      let fails = true;
+      const pages = createPageServer({
+        filePath: "a.qvd",
+        webview: recordingWebview(messages),
+        follower: {
+          compare: () => {
+            asked();
+            return new Promise((resolve) => (compared = resolve));
+          },
+          foundChanged: () => assert.fail("nobody waits for it"),
+        },
+        openPager: async () => ({
+          page: async ({ offset }) => {
+            if (fails) {
+              fails = false;
+              throw Object.assign(new Error("too short"), { name: "QvdCorruptedError" });
+            }
+            return { offset, rows: [], totalRows: 0, fileRows: 0 };
+          },
+          close: async () => {},
+        }),
+      });
+      const first = pages.servePage({ requestId: 1, offset: 0, limit: 100 });
+      await comparing;
+      const next = closing ? pages.close() : pages.servePage({ requestId: 2, offset: 100, limit: 100 });
+      compared("changed");
+      await Promise.all([first, next]);
+      assert.deepStrictEqual(messages.map(({ command, requestId }) => [command, requestId]), closing ? [] : [["pageRows", 2]]);
+      await pages.close();
+    }
+  });
+
+  test("A page given up because its file has changed is stale, whatever it fails with and whatever the file is by then", async () => {
+    const short = () => Object.assign(new Error("too short"), { name: "QvdCorruptedError" });
+    // Given up before it fails, or while its failure is looked into
+    for (const whileCompared of [false, true]) {
+      for (const now of ["locked", "same"]) {
+        const messages = [];
+        let failed;
+        let compared;
+        let asked;
+        const comparing = new Promise((resolve) => (asked = resolve));
+        let found = 0;
+        const pages = createPageServer({
+          filePath: "a.qvd",
+          webview: recordingWebview(messages),
+          follower: {
+            compare: () => {
+              asked();
+              return new Promise((resolve) => (compared = () => resolve(now)));
+            },
+            foundChanged: () => found++,
+          },
+          openPager: async () => ({
+            page: () => new Promise((_resolve, reject) => (failed = () => reject(short()))),
+            close: async () => {},
+          }),
+        });
+        const running = pages.servePage({ requestId: 1, offset: 0, limit: 100 });
+        await new Promise((resolve) => setImmediate(resolve));
+        if (whileCompared) {
+          failed();
+          await comparing;
+          await pages.reset();
+          compared();
+        } else {
+          await pages.reset();
+          failed();
+          await new Promise((resolve) => setImmediate(resolve));
+          compared?.();
+        }
+        await running;
+        const what = `${now}, ${whileCompared ? "while compared" : "before it failed"}`;
+        assert.deepStrictEqual(messages, [{ command: "pageStale", requestId: 1 }], what);
+        assert.strictEqual(found, 1, what);
+        await pages.close();
+      }
+    }
+  });
+
+  test("While a page's failure is looked into, the next page keeps its file open, and Cancel is answered", async () => {
+    const messages = [];
+    const pagers = [];
+    let compared;
+    let asked;
+    let comparing = new Promise((resolve) => (asked = resolve));
+    const pages = createPageServer({
+      filePath: "a.qvd",
+      webview: recordingWebview(messages),
+      follower: {
+        compare: () => {
+          asked();
+          return new Promise((resolve) => (compared = resolve));
+        },
+        foundChanged() {},
+      },
+      openPager: async () => {
+        const first = pagers.length === 0;
+        const pager = {
+          closes: 0,
+          page: async ({ offset }) => {
+            await new Promise((resolve) => setImmediate(resolve));
+            if (first || offset === 0) {
+              throw Object.assign(new Error("too short"), { name: "QvdCorruptedError" });
+            }
+            return { offset, rows: [], totalRows: 0, fileRows: 0 };
+          },
+          close: async () => pager.closes++,
+        };
+        pagers.push(pager);
+        return pager;
+      },
+    });
+    const old = pages.servePage({ requestId: 1, offset: 0, limit: 100 });
+    await comparing;
+    await pages.reset();
+    const next = pages.servePage({ requestId: 2, offset: 100, limit: 100 });
+    compared("changed");
+    await Promise.all([old, next]);
+    assert.deepStrictEqual(pagers.map(({ closes }) => closes), [1, 0]);
+    assert.deepStrictEqual(messages.map(({ command, requestId }) => [command, requestId]), [["pageRows", 2]]);
+
+    comparing = new Promise((resolve) => (asked = resolve));
+    const cancelled = pages.servePage({ requestId: 3, offset: 0, limit: 100 });
+    await comparing;
+    pages.cancel(3);
+    compared("same");
+    await cancelled;
+    assert.deepStrictEqual(messages.slice(1), [{ command: "pageCancelled", requestId: 3 }]);
+    await pages.close();
+  });
+
+  test("A file known to have changed is closed at once, and what runs on it is answered as stale", async () => {
+    const messages = [];
+    const { pages, pager } = waitingServer(messages);
+    const running = pages.servePage({ requestId: 1, offset: 0, limit: 100 });
+    await new Promise((resolve) => setImmediate(resolve));
+    await pages.reset();
+    await running;
+    assert.deepStrictEqual(messages, [{ command: "pageStale", requestId: 1 }]);
+    assert.strictEqual(pager.closes, 1);
+    // One the user cancelled just before is cancelled, and nothing runs twice
+    const cancelled = pages.servePage({ requestId: 2, offset: 0, limit: 100 });
+    await new Promise((resolve) => setImmediate(resolve));
+    pages.cancel(2);
+    await Promise.all([pages.reset(), cancelled]);
+    await pages.reset();
+    assert.deepStrictEqual(messages.slice(1), [{ command: "pageCancelled", requestId: 2 }]);
+    await pages.close();
+  });
+
   test("A page made from an older version of the file shows the file again, without its rows", async () => {
     const copy = path.join(dir, "rewritten-before-its-first-page.qvd");
     fs.copyFileSync(colors, copy);

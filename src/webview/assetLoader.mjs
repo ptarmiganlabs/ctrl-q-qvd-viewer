@@ -95,3 +95,14 @@ export function getDataGridJs(extensionPath) {
   const scriptPath = join(extensionPath, "dist", "webview", "dataGrid.js");
   return readFileSync(scriptPath, "utf8");
 }
+
+/**
+ * Get the notice that the file has changed on disk, and what a refresh keeps of the
+ * page, inlined as string: see src/webview/client/fileState.js
+ * @param {string} extensionPath - The extension path
+ * @returns {string} Script content
+ */
+export function getFileStateJs(extensionPath) {
+  const scriptPath = join(extensionPath, "dist", "webview", "fileState.js");
+  return readFileSync(scriptPath, "utf8");
+}

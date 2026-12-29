@@ -94,6 +94,7 @@ _Maintained by [Göran Sander](https://github.com/mountaindude) and supported by
   - **XML** - Extensible markup language for enterprise systems
   - **YAML** - Human-readable structured data format
 - **Configurable Page Size**: Choose how many rows a page shows (default: 100, range: 10-1,000), in Settings or below the table
+- **Refresh**: When a QVD that is open changes on disk, as when a reload stores it again, the viewer says so. **🔄 Refresh** shows the new file, and keeps your tab, page, search, sort and column order. See [When a QVD Changes While It Is Open](#when-a-qvd-changes-while-it-is-open)
 - **About Panel**: Version information, a feature overview, help links and links to the other Ptarmigan Labs tools
 - **Help from Inside VS Code**: A **❓ Help** button in the viewer, and commands that open this guide, ask a question or report a bug. See [Getting Help](#getting-help)
 - **Extension Logs**: An output channel that shows what the extension did, for troubleshooting
@@ -205,6 +206,18 @@ By default, a page of the Data tab shows 100 rows. Pick another page size below 
 3. Find "Ctrl-Q QVD Viewer: Page Size"
 4. Adjust the value (10-1,000 rows)
 
+QVDs that are open change to the new page size at once. One whose page size you picked below the table keeps it.
+
+### When a QVD Changes While It Is Open
+
+A notice above the tabs says when the file on disk isn't the one you see any more:
+
+- **It has changed:** click **Refresh** in the notice to show the new file. You keep your tab, page, search, sort, column order and the fields you ticked to profile. Profiling results are cleared, as they are the old file's. Until you refresh, the page stays as it was. Another page, search or sort needs the new file, so the table stays on the rows it shows. A search you make meanwhile is done on the new file once you refresh.
+- **It is being written:** the notice says so until the file is whole. That can take minutes for a large QVD.
+- **It is gone, or isn't complete:** the page stays as it was, and **Refresh** looks at the file again.
+
+On a network drive, VS Code may not be told about changes. The viewer then finds out when you come back to VS Code or to the file's tab, or ask for other rows. The **🔄 Refresh** button at the top of the viewer looks at the file at any time. An editor that shows an older version of a file from source control has no Refresh.
+
 ## Installation
 
 ### From the VS Code Marketplace
@@ -239,6 +252,7 @@ There are two ways to open a QVD file:
 The extension adds these commands to the Command Palette:
 
 - **QVD: Open QVD File**: Pick a QVD file and open it in the viewer
+- **QVD: Refresh**: Look at the open QVD on disk again, and show it as it is now, as the **🔄 Refresh** button in the viewer does. It is listed while a QVD is open in the active tab
 - **QVD: About**: Show the About panel, also opened by the **ℹ️ About** button in the viewer
 - **QVD: Show Extension Logs**: Show the extension's output channel, which helps when something goes wrong
 - **QVD: Open Documentation**: Open this guide in the browser, as the **❓ Help** button in the viewer does
@@ -372,7 +386,7 @@ The Ctrl-Q QVD Viewer allows you to export QVD data to various formats for furth
 
 This extension contributes the following settings:
 
-- `ctrl-q-qvd-viewer.pageSize`: Rows a page of the Data tab shows when a QVD opens (default: 100, min: 10, max: 1000). The page size can also be changed below the table
+- `ctrl-q-qvd-viewer.pageSize`: Rows a page of the Data tab shows (default: 100, min: 10, max: 1000). A new value reaches QVDs that are open too. The page size can also be changed below the table, and one picked there stays
 - `ctrl-q-qvd-viewer.maxPreviewRows`: No longer used, since the Data tab reads one page at a time. Use `pageSize` instead
 - `ctrl-q-qvd-viewer.qlikInlineDelimiter`: The delimiter offered first when exporting a Qlik inline load script: `tab`, `pipe`, `comma`, `semicolon` or `auto-detect` (default: `tab`). Each export can pick another
 - `ctrl-q-qvd-viewer.csvEscapeFormulas`: Put an apostrophe before CSV text that a spreadsheet would run as a formula (default: true). Turn it off if the files are only read by programs

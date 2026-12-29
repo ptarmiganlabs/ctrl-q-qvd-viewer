@@ -55,6 +55,11 @@
         "category": "QVD"
       },
       {
+        "command": "ctrl-q-qvd-viewer.refresh",
+        "title": "Refresh",
+        "category": "QVD"
+      },
+      {
         "command": "ctrl-q-qvd-viewer.about",
         "title": "About",
         "category": "QVD"
@@ -80,6 +85,14 @@
         "category": "QVD"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "ctrl-q-qvd-viewer.refresh",
+          "when": "activeCustomEditorId == ctrl-q-qvd-viewer.qvdEditor"
+        }
+      ]
+    },
     "customEditors": [
       {
         "viewType": "ctrl-q-qvd-viewer.qvdEditor",
@@ -101,7 +114,7 @@
         "ctrl-q-qvd-viewer.pageSize": {
           "type": "number",
           "default": 100,
-          "description": "Rows a page of the Data tab shows when a QVD opens. The grid reads one page at a time, wherever it is in the file, and you can pick another page size below it.",
+          "description": "Rows a page of the Data tab shows. A new value reaches QVDs that are open too. The grid reads one page at a time, wherever it is in the file. You can pick another page size below the grid, and an open QVD then keeps that one.",
           "minimum": 10,
           "maximum": 1000
         },

@@ -127,11 +127,11 @@ function plainFields() {
  * @param {string} filePath - The file
  * @returns {Promise<{html: string, messages: Array<object>}>} The page, and what was posted to it
  */
-async function openPage(filePath) {
+async function openPage(filePath, options) {
   const messages = [];
   const webview = recordingWebview(messages);
   const provider = new QvdEditorProvider({ extensionPath: root, extensionUri: vscode.Uri.file(root) });
-  await provider.updateWebview(filePath, webview);
+  await provider.updateWebview(filePath, webview, options);
   return { html: webview.html, messages };
 }
 
@@ -332,6 +332,7 @@ function fakePage() {
     },
     createElement: element,
     createTextNode: (data) => ({ nodeType: 3, data }),
+    querySelector: (selector) => page.queries.get(selector)?.[0] ?? null,
     querySelectorAll: (selector) => page.queries.get(selector) ?? [],
     addEventListener() {},
   };
@@ -349,6 +350,9 @@ function fakePage() {
       setPage() {}
       getPage() {
         return 1;
+      }
+      getColumns() {
+        return [];
       }
     },
     Chart: class {
@@ -530,8 +534,8 @@ suite("Page Escaping Test Suite", () => {
   test("A QVD's header can't end the editor page's scripts, or add to its markup", async () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
-    // Tabulator, Chart.js, the histogram view, the Data tab's grid and the page's own
-    assertScriptsWhole(html, 5);
+    // Tabulator, Chart.js, the histogram view, the Data tab's grid, the file's notice and the page's own
+    assertScriptsWhole(html, 6);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // The field list to profile names the field, as text
@@ -919,5 +923,60 @@ suite("Page Escaping Test Suite", () => {
     page.click(csvItem);
     assert.deepStrictEqual(postedAs(page.posted.at(-1)), { command: "exportData", format: "csv" });
     assert.deepStrictEqual(buttons().map(({ disabled }) => disabled), [true, true]);
+  });
+
+  test("A refreshed page puts back what was on the page before, whose text can't end its scripts", async () => {
+    // What a follower would do, for a file that is followed
+    const follower = { version: async () => "v", shown() {}, compare: async () => "same" };
+    const keep = {
+      tab: "profiling",
+      firstRow: 100,
+      pageSize: 25,
+      search: `</script>${ESCAPE}`,
+      typed: `<!--${LS}${VALUE}`,
+      sort: { field: FIELD, descending: true },
+      order: ["Id", FIELD],
+      ticked: [FIELD],
+      searches: { schema: "</script><b>", metadata: "", lineage: "" },
+    };
+    const { html } = await openPage(crafted, { follower, keep });
+    assertScriptsWhole(html, 6);
+    assertNoMarkupFrom(html);
+    assertStrictCsp(html);
+    // Its tab is the one shown first, and no other
+    assert.deepStrictEqual(html.match(/class="tab-button active" data-tab="\w+"/g), ['class="tab-button active" data-tab="profiling"']);
+    assert.deepStrictEqual(html.match(/id="[\w-]+" class="tab-content active"/g), ['id="profiling-tab" class="tab-content active"']);
+
+    const page = fakePage();
+    const ticks = [FIELD, "Id"].map((value) => ({ value, checked: false, addEventListener() {} }));
+    page.queries.set('input[name="field-checkbox"]', ticks);
+    page.load(html);
+    page.dispatch("DOMContentLoaded");
+    const grid = page.tables.find((built) => built.options.paginationMode === "remote").options;
+    assert.deepStrictEqual([...grid.columns].map((column) => column.title), ["Id", FIELD]);
+    assert.strictEqual(grid.paginationSize, 25);
+    assert.deepStrictEqual(ticks.map(({ checked }) => checked), [true, false]);
+    assert.strictEqual(page.byId("schema-search").value, keep.searches.schema);
+    // It asks what it wasn't told while it loaded
+    assert.ok(page.posted.some(({ command }) => command === "fileState"));
+
+    // The file has changed: the notice's words are text, and Refresh sends what to keep
+    const notice = page.byId("file-notice");
+    page.dispatch("message", { data: { command: "profilingStale" } });
+    assert.match(page.byId("profiling-status").textContent, /This file has changed since the page was made/);
+    page.dispatch("message", { data: { command: "fileState", state: "gone" } });
+    assert.strictEqual(notice.hidden, false);
+    assert.match(notice.children[0].textContent, /isn't there any more/);
+    // A file this small is searched as the user types: what was typed just now is searched for on the next page
+    page.dispatch("message", { data: { command: "fileState", state: "changed" } });
+    page.byId("data-search").value = "typed just now";
+    page.byId("refresh-btn").listeners.click.forEach((listener) => listener({}));
+    const { command, keep: kept } = page.posted.at(-1);
+    assert.deepStrictEqual([command, kept.search, kept.typed], ["showFile", "typed just now", "typed just now"]);
+    assert.deepStrictEqual(page.untagged, []);
+    assert.deepStrictEqual(
+      page.posted.filter((message) => message.level === "error").map((message) => message.message),
+      []
+    );
   });
 });
