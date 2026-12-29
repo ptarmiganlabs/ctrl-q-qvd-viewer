@@ -11,7 +11,7 @@ This is a Visual Studio Code extension for viewing Qlik Sense and QlikView QVD f
 
 ## Technology Stack
 
-- **Language**: JavaScript (Node.js)
+- **Language**: JavaScript (Node.js), as ES modules (`.mjs`)
 - **Platform**: VS Code Extension API
 - **Key Dependencies**:
   - `qvdjs` - QVD file parsing
@@ -20,21 +20,26 @@ This is a Visual Studio Code extension for viewing Qlik Sense and QlikView QVD f
   - `node:sqlite` (built into Node.js) - SQLite export
 - **Testing**: VS Code Test framework with Mocha
 - **Linting**: ESLint
-- **Build Tool**: vsce (VS Code Extension Packager)
+- **Build Tools**: esbuild bundles `src/` into `dist/`, and vsce packages the extension
 
 ## Repository Structure
 
 ```
 .
 ├── src/
-│   ├── extension.js           # Main extension entry point
-│   ├── qvdEditorProvider.js   # Custom editor provider for QVD files
-│   ├── qvdReader.js           # QVD file reading logic
-│   ├── aboutPanel.js          # About panel implementation
-│   ├── exporters/             # Data export implementations
-│   └── webview/               # Webview UI components
-├── test/
-│   └── extension.test.js      # Extension tests
+│   ├── extension.mjs          # Main extension entry point
+│   ├── qvdEditorProvider.mjs  # Custom editor provider for QVD files
+│   ├── qvdReader.mjs          # Reads a QVD's header, and queues its reads
+│   ├── qvdPager.mjs           # The Data tab's pages of rows
+│   ├── qvdProfiler.mjs        # Profiling
+│   ├── aboutPanel.mjs         # About panel implementation
+│   ├── exporters/             # Data export implementations, one per format
+│   ├── temporal/              # Date analysis for profiling
+│   └── webview/               # Message handling and the pages
+│       ├── templates/         # The pages' HTML
+│       └── client/            # Scripts the pages inline (`.js`, run in the browser)
+├── esbuild.js                 # Bundles src/ into dist/
+├── test/                      # Tests, *.test.js
 ├── test-data/                 # Sample QVD files for testing
 ├── .github/
 │   ├── workflows/             # CI/CD workflows
@@ -69,10 +74,10 @@ Tests require a virtual display (xvfb) on Linux systems. Tests are automatically
 ### Building
 
 ```bash
-npm run package
+npx vsce package
 ```
 
-This creates a `.vsix` file that can be installed in VS Code.
+This creates a `.vsix` file that can be installed in VS Code. `npm run compile` makes only the bundle in `dist/`, which the integration tests load.
 
 ### Local Development
 
@@ -101,7 +106,7 @@ This creates a `.vsix` file that can be installed in VS Code.
 ### Error Handling
 
 - Always handle errors gracefully
-- Provide meaningful error messages to users via VS Code notifications
+- Provide meaningful error messages to users via VS Code notifications. Show them with `tell()`, `tellWarning()`, `tellError()` and `withProgress()` in `src/notices.mjs`, never with `vscode.window` directly: they keep the names a message quotes as plain text
 - Log errors to the console for debugging
 - Use try-catch blocks for operations that might fail
 
@@ -115,7 +120,7 @@ This creates a `.vsix` file that can be installed in VS Code.
 
 ## File Naming and Structure
 
-- Use camelCase for file names (e.g., `qvdReader.js`)
+- Use camelCase for file names, with `.mjs` for modules in `src/` (e.g., `qvdReader.mjs`) and `.js` for the pages' scripts in `src/webview/client/`
 - Group related functionality in directories (e.g., `exporters/`)
 - Keep webview code separate from extension logic
 - Place UI components in the `webview/` directory
@@ -148,7 +153,7 @@ This creates a `.vsix` file that can be installed in VS Code.
 ## Documentation
 
 - Update README.md for user-facing changes
-- Update CHANGELOG.md following Keep a Changelog format
+- Leave CHANGELOG.md alone: Release Please writes it from the commit messages
 - Add inline code documentation for complex logic
 - Include examples in documentation
 

@@ -1,5 +1,7 @@
 # Additional Profiling Ideas for QVD Viewer
 
+> Kept for its history. [PROFILING.md](../PROFILING.md) describes what profiling does now, and issues #100 and #102 to #106 hold the ideas that aren't built.
+
 **Document Created**: November 3, 2025  
 **Current Implementation**: Frequency distribution (value counts, percentages, unique values, null counts)
 

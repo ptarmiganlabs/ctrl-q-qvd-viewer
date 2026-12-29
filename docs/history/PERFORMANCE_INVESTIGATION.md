@@ -1,5 +1,7 @@
 # Performance Investigation Report: Large QVD File Opening
 
+> Kept for its history. It describes the viewer of November 2025, which put the rows it showed into the page's HTML. The Data tab now reads one page of rows at a time: see [PAGINATION.md](../PAGINATION.md).
+
 **Date:** November 7, 2025  
 **Issue:** Large QVDs slow to open in VS Code extension  
 **Test File:** chicago_taxi_rides_2016_01.qvd (37.86 MB, 1,705,805 rows)

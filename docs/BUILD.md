@@ -69,36 +69,53 @@ This will install all required dependencies including:
 ```
 ctrl-q-qvd-viewer/
 ├── src/
-│   ├── extension.js              # Extension entry point and activation
-│   ├── qvdReader.js             # Core QVD file reading and metadata extraction
-│   ├── qvdEditorProvider.js     # Custom editor provider for webview
+│   ├── extension.mjs            # Entry point: activation and commands
+│   ├── qvdEditorProvider.mjs    # The custom editor for .qvd files
+│   ├── qvdReader.mjs            # Reads a QVD's header, and queues its reads
+│   ├── qvdPager.mjs             # The Data tab's pages of rows
+│   ├── viewSearch.mjs, viewSort.mjs      # Search and sort of the whole file
+│   ├── fileWatch.mjs            # Finds out when the open file has changed
+│   ├── shownVersion.mjs, versionCopies.mjs # Older versions, read from temporary copies
+│   ├── notices.mjs              # Shows VS Code's notifications, as plain text
+│   ├── qvdProfiler.mjs, fieldSummary.mjs # Profiling
+│   ├── exportRun.mjs, exportSource.mjs   # An export, and the rows it writes
+│   ├── exporters/               # One file per export format
+│   ├── temporal/                # Date analysis for profiling
 │   └── webview/
-│       └── client/              # Scripts the webviews inline, such as html.js
+│       ├── messageHandler.mjs   # Answers what the page asks for
+│       ├── pageServer.mjs       # Answers its requests for rows
+│       ├── templates/           # The pages' HTML
+│       └── client/              # Scripts the pages inline, such as dataGrid.js
+├── esbuild.js                   # Bundles src/ into dist/
 ├── package.json                 # Extension manifest and dependencies
-├── test/
-│   └── extension.test.js        # Automated tests
-└── test-data/
-    └── sample.qvd               # Sample QVD file for testing
+├── test/                        # Automated tests, *.test.js
+└── test-data/                   # QVD files for testing
 ```
 
 ### Key Components
 
-- **src/extension.js**:
+The source is ES modules (`.mjs`). esbuild bundles it into `dist/extension.js`, which VS Code loads: see [BUNDLING.md](BUNDLING.md).
+
+- **src/extension.mjs**:
 
   - Handles extension activation
   - Registers custom editor provider
   - Registers commands
 
-- **src/qvdReader.js**:
+- **src/qvdReader.mjs**:
 
-  - Reads QVD files
-  - Extracts metadata using qvdjs
-  - Returns structured metadata and data
+  - Reads a QVD's header with qvdjs: its fields, metadata and lineage
+  - Runs large reads one at a time, within the memory there is
 
-- **src/qvdEditorProvider.js**:
-  - Implements VS Code custom editor provider
-  - Generates HTML webview with QVD data
-  - Handles configuration settings
+- **src/qvdEditorProvider.mjs**:
+
+  - Implements VS Code's custom editor provider
+  - Shows the page, or the error page when the file can't be read
+  - Follows the open file, and says when it has changed on disk
+  - Shows a file that isn't on disk, such as an older version from Git, from a temporary copy
+
+- **src/webview/pageServer.mjs** and **src/qvdPager.mjs**:
+  - Read the rows the Data tab asks for, one page at a time. See [PAGINATION.md](PAGINATION.md)
 
 ## Linting
 
@@ -136,8 +153,8 @@ This will:
 
    **Scenario 1: Open QVD from Explorer**
 
-   - Navigate to the test-data folder
-   - Click on `sample.qvd`
+   - Navigate to the `test-data/lego` folder
+   - Click on `sets.qvd`
    - Verify metadata and fields are displayed
 
    **Scenario 2: Open QVD via Command**
@@ -168,21 +185,15 @@ To test with real QVD files:
 
 To create a `.vsix` package for distribution:
 
-1. Install `vsce` (VS Code Extension CLI) globally:
+1. Package the extension with `vsce`, which `npm install` has installed:
 
    ```bash
-   npm install -g @vscode/vsce
+   npx vsce package
    ```
 
-2. Package the extension:
+   It makes the production build first. `npm run package` makes only that build, in `dist/`.
 
-   ```bash
-   npm run package
-   # or directly:
-   vsce package
-   ```
-
-3. This creates a `.vsix` file in the project root (e.g., `ctrl-q-qvd-viewer-0.0.1.vsix`)
+2. This creates a `.vsix` file in the project root (e.g., `ctrl-q-qvd-viewer-1.6.8.vsix`)
 
 ### Install the Package Locally
 
@@ -303,4 +314,4 @@ Contributions are welcome! Please:
 4. Run tests and linter
 5. Submit a pull request
 
-See [README.md](README.md) for more information.
+See [README.md](../README.md) for more information.

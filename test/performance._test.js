@@ -161,7 +161,7 @@ suite("Performance Test Suite - Large QVD Files", () => {
         console.log(`   • Implement virtual scrolling for very large datasets`);
       }
       console.log(
-        `   • See docs/PERFORMANCE_INVESTIGATION.md for detailed optimization strategies`
+        `   • See docs/history/PERFORMANCE_INVESTIGATION.md for detailed optimization strategies`
       );
 
       console.log(`\n${"█".repeat(70)}`);
@@ -940,7 +940,7 @@ suite("Performance Test Suite - Large QVD Files", () => {
 
       console.log(`\n💡 Recommendations:`);
       console.log(
-        `   • See docs/PERFORMANCE_INVESTIGATION.md for optimization strategies`
+        `   • See docs/history/PERFORMANCE_INVESTIGATION.md for optimization strategies`
       );
       console.log(`   • Consider lazy loading for files > 500MB`);
       console.log(`   • Profile webview initialization for files > 1GB`);

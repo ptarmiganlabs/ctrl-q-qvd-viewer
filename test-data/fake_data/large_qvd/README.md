@@ -117,7 +117,7 @@ npm test -- --grep "Performance: Test All Large QVD Files"
 - **Asset loading** - Tabulator.js and Chart.js are embedded inline
 - **JSON serialization** - Large data structures embedded in HTML
 
-See `docs/PERFORMANCE_INVESTIGATION.md` for detailed analysis and optimization recommendations.
+See `docs/history/PERFORMANCE_INVESTIGATION.md` for detailed analysis and optimization recommendations.
 
 ## Future Tests
 

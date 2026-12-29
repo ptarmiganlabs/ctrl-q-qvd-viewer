@@ -55,7 +55,7 @@ echo ""
 if [ $TEST_EXIT_CODE -eq 0 ]; then
     echo "✅ All performance tests passed!"
     echo ""
-    echo "📝 See docs/PERFORMANCE_INVESTIGATION.md for:"
+    echo "📝 See docs/history/PERFORMANCE_INVESTIGATION.md for:"
     echo "  • Detailed performance breakdown"
     echo "  • Root cause analysis"
     echo "  • Optimization recommendations"
