@@ -53,7 +53,9 @@ suite("Version Copies Test Suite", () => {
   });
 
   setup(() => {
-    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-copies-")));
+    // In full, as fs.promises.realpath() gives it: Windows' temporary folder may have a short
+    // name. And with a letter like those in users' names, which are in that folder's path
+    root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-copies-å-")));
   });
 
   teardown(() => {

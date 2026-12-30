@@ -96,8 +96,10 @@ suite("Shown Version Test Suite", () => {
     dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-version-")));
   });
 
-  teardown(() => {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  teardown(async () => {
+    // Not rmSync(), which failed on a Git repository on Windows with VS Code 1.151's Node 24:
+    // Git's objects are read-only there, which this one makes sure to delete
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   suite("What is fetched", () => {
@@ -485,6 +487,8 @@ suite("Shown Version Test Suite", () => {
     let files;
     let open;
     let restore;
+    // The one Git's extension has opened, if a test had it do so
+    let repository = null;
     // What the user is told outside the pages: messages, progress, suggested names
     let told;
     // Answers a dialog: gives where to save
@@ -527,9 +531,14 @@ suite("Shown Version Test Suite", () => {
       restore = () => Object.assign(window, saved);
     });
 
-    teardown(() => {
+    teardown(async () => {
       open.forEach((panel) => panel.close());
       restore();
+      if (repository) {
+        // Git's extension watches its folder, which is to be deleted
+        await vscode.commands.executeCommand("git.close", repository);
+        repository = null;
+      }
     });
 
     const newProvider = () =>
@@ -624,7 +633,8 @@ suite("Shown Version Test Suite", () => {
       const parents = settings().inspect("openRepositoryInParentFolders").globalValue;
       await settings().update("openRepositoryInParentFolders", "always", vscode.ConfigurationTarget.Global);
       try {
-        assert.ok(await api.openRepository(vscode.Uri.file(dir)), "Git's extension opens the repository");
+        repository = await api.openRepository(vscode.Uri.file(dir));
+        assert.ok(repository, "Git's extension opens the repository");
       } finally {
         await settings().update("openRepositoryInParentFolders", parents, vscode.ConfigurationTarget.Global);
       }
