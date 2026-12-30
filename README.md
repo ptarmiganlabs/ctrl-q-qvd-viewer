@@ -229,6 +229,19 @@ When VS Code opens an older version of a QVD, such as with **Open File (HEAD)** 
 
 The same goes for other files that aren't on your disk, such as those an extension shows from a server.
 
+### Opening QVDs in a Folder You Haven't Trusted
+
+VS Code opens a folder in Restricted Mode until you say that you trust its authors. The viewer works there too: you can look at QVDs, search, sort, profile and export them. Two things are different:
+
+- **The folder can't turn off the protection of CSV exports.** The folder's own value for `csvEscapeFormulas` isn't used, only the one in your user settings. The folder's other values for the viewer's settings are used.
+- **Older versions from Git can't be shown**, as VS Code turns its own Git support off.
+
+Both change as soon as you trust the folder. For an older version that is open already, click **Retry**.
+
+### Opening QVDs in a Folder That Isn't on Your Disk
+
+Some extensions open a folder straight from a server, which VS Code calls a virtual workspace. The viewer reads a QVD there as it reads [an older version](#opening-an-older-version-from-source-control): whole into memory, up to 1 GiB, and then from a temporary copy. Exports and profiling scripts are saved on your disk. The save dialog starts in the first open folder that is on your disk, or in your home folder if there is none.
+
 ## Installation
 
 ### From the VS Code Marketplace
@@ -400,7 +413,7 @@ This extension contributes the following settings:
 - `ctrl-q-qvd-viewer.pageSize`: Rows a page of the Data tab shows (default: 100, min: 10, max: 1000). A new value reaches QVDs that are open too. The page size can also be changed below the table, and one picked there stays
 - `ctrl-q-qvd-viewer.maxPreviewRows`: No longer used, since the Data tab reads one page at a time. Use `pageSize` instead
 - `ctrl-q-qvd-viewer.qlikInlineDelimiter`: The delimiter offered first when exporting a Qlik inline load script: `tab`, `pipe`, `comma`, `semicolon` or `auto-detect` (default: `tab`). Each export can pick another
-- `ctrl-q-qvd-viewer.csvEscapeFormulas`: Put an apostrophe before CSV text that a spreadsheet would run as a formula (default: true). Turn it off if the files are only read by programs
+- `ctrl-q-qvd-viewer.csvEscapeFormulas`: Put an apostrophe before CSV text that a spreadsheet would run as a formula (default: true). Turn it off if the files are only read by programs. A folder's own value is used only once you [trust the folder](#opening-qvds-in-a-folder-you-havent-trusted)
 - `ctrl-q-qvd-viewer.csvByteOrderMark`: Start CSV files with a UTF-8 byte order mark, which Excel on Windows needs to show å, ä, ö and other non-ASCII text (default: false). Python's `csv` module then reads the mark as part of the first column name, unless the file is opened with `encoding="utf-8-sig"`
 - `ctrl-q-qvd-viewer.exportTimeZone`: The time zone a QVD's timestamps were read in, offered first when an export asks for one: an IANA zone such as `America/Chicago`, `UTC`, an alias such as `US/Central`, or an offset such as `-06:00` (default: empty, for no time zone). An export that would use a zone VS Code doesn't know is refused
 
