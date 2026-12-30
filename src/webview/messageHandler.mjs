@@ -22,6 +22,7 @@ import {
   withJobProgress,
 } from "../editorJobs.mjs";
 import logger from "../logger.mjs";
+import { tell, tellError, tellWarning, withProgress } from "../notices.mjs";
 
 /**
  * Say why reading a file for profiling failed
@@ -124,7 +125,7 @@ export function setupMessageHandler(
   // read from the copy the page was made from, whatever has become of it since.
   const fileHasChanged = async () => file.onDisk && (await follower?.compare()) === "changed";
   const progressOf = (title) => ({
-    window: vscode.window,
+    window: { withProgress },
     location: vscode.ProgressLocation.Notification,
     title,
     signal,
@@ -210,7 +211,7 @@ export function setupMessageHandler(
         const rowsChosen = format === "qlik" || format === "postgres";
         const releaseJob = takeJob("export");
         if (!releaseJob) {
-          vscode.window.showWarningMessage(stillRunning());
+          tellWarning(stillRunning());
           break;
         }
         // It exports the file as it is now, which the page is told of if it is another one.
@@ -232,7 +233,7 @@ export function setupMessageHandler(
               totalRows = await qvdReader.rowCount(held.path, { signal });
             } catch (error) {
               if (error?.name !== "AbortError") {
-                vscode.window.showErrorMessage(file.clean(`Failed to read QVD for export: ${error.message}`));
+                tellError(file.clean(`Failed to read QVD for export: ${error.message}`));
               }
               break;
             }
@@ -316,7 +317,7 @@ export function setupMessageHandler(
           if (job.cancelled) {
             // Its file was removed, and any file it was to replace left as it was
             logger.log(`Export cancelled: ${file.where}`);
-            vscode.window.showInformationMessage("Export cancelled. No file was written or changed.");
+            tell("Export cancelled. No file was written or changed.");
             break;
           }
           const savedPath = job.value;
@@ -330,7 +331,7 @@ export function setupMessageHandler(
                 note ? timeShifts : null
               );
             }
-            const action = await vscode.window.showInformationMessage(
+            const action = await tell(
               note ? `Data exported to ${savedPath}. ${note}` : `Data exported to ${savedPath}`,
               "Open Folder"
             );
@@ -350,17 +351,15 @@ export function setupMessageHandler(
             logger.log(`Export given up, because its editor was closed: ${file.where}`);
           } else if (error?.setting) {
             // A setting the export can't use: not awaited, so that the export ends
-            vscode.window
-              .showErrorMessage(file.clean(`Export failed: ${error.message}`), "Open Settings")
-              .then((action) => {
-                if (action === "Open Settings") {
-                  vscode.commands.executeCommand("workbench.action.openSettings", error.setting);
-                }
-              });
+            tellError(file.clean(`Export failed: ${error.message}`), "Open Settings").then((action) => {
+              if (action === "Open Settings") {
+                vscode.commands.executeCommand("workbench.action.openSettings", error.setting);
+              }
+            });
           } else {
             // A QVD that can't be read says so, rather than which format failed
             const readError = readFailureOf(error);
-            vscode.window.showErrorMessage(
+            tellError(
               file.clean(readError ? readError.message : `Export failed: ${error.message}`)
             );
           }
@@ -523,7 +522,7 @@ export function setupMessageHandler(
             );
             writeFileSync(saveUri.fsPath, qvsContent, "utf8");
 
-            const action = await vscode.window.showInformationMessage(
+            const action = await tell(
               `Profiling script exported to ${basename(saveUri.fsPath)}`,
               "Open Folder"
             );
@@ -537,7 +536,7 @@ export function setupMessageHandler(
             }
           }
         } catch (error) {
-          vscode.window.showErrorMessage(
+          tellError(
             `Failed to export profiling script: ${error.message}`
           );
         }
@@ -791,7 +790,7 @@ export function setupMessageHandler(
             );
           }
         } catch (error) {
-          vscode.window.showErrorMessage(
+          tellError(
             `Failed to open profiling in window: ${error.message}`
           );
         }
