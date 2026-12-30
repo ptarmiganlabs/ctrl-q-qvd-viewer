@@ -20,6 +20,7 @@ let createPageServer;
 let describeFailure;
 let followedVersion;
 let GONE;
+let LOADING_PAGE_MS;
 let openVersion;
 let setupMessageHandler;
 let versionNameOf;
@@ -81,7 +82,7 @@ suite("Shown Version Test Suite", () => {
   suiteSetup(async function () {
     this.timeout(60_000);
     vscode = await import("vscode");
-    ({ default: QvdEditorProvider } = await import("../src/qvdEditorProvider.mjs"));
+    ({ default: QvdEditorProvider, LOADING_PAGE_MS } = await import("../src/qvdEditorProvider.mjs"));
     ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
     ({ createCopies } = await import("../src/versionCopies.mjs"));
     ({ createPageServer } = await import("../src/webview/pageServer.mjs"));
@@ -546,30 +547,36 @@ suite("Shown Version Test Suite", () => {
       new QvdEditorProvider({ extensionPath: root, extensionUri: vscode.Uri.file(root) });
 
     /**
-     * Open a file in an editor of its own
+     * Open a file in an editor of its own, as far as VS Code waits for it: its page may still
+     * be the one that says that the file is being fetched
      * @param {vscode.Uri} uri - The file
      * @param {object} [provider] - The provider
      * @returns {Promise<object>} Its panel
      */
-    async function editorOn(uri, provider = newProvider()) {
+    async function openingEditorOn(uri, provider = newProvider()) {
       const panel = fakePanel();
       open.push(panel);
       await provider.resolveCustomEditor({ uri }, panel, {});
       return panel;
     }
 
-    /** The pages an editor was given, but the one that says that its file is being fetched */
-    const pagesOf = (panel) => panel.pages.filter((html) => !isGetting(html));
-
     /**
-     * Open a file in an editor of its own, and wait for the page that shows it or says why not:
-     * one that takes a while to fetch, as Git may on a busy computer, first says so
+     * Open a file in an editor of its own, and wait for the page that shows it or says why not
+     * Any file takes a while on a busy computer, and its editor then first says that it is
+     * being fetched. The panel's pages are without that one, so that tests needn't expect it.
      * @param {vscode.Uri} uri - The file
+     * @param {object} [provider] - The provider
      * @returns {Promise<object>} Its panel
      */
-    async function fetchedEditorOn(uri) {
-      const panel = await editorOn(uri);
-      await until(() => pagesOf(panel).length > 0, "the version's page");
+    async function editorOn(uri, provider) {
+      const start = performance.now();
+      const panel = await openingEditorOn(uri, provider);
+      const shown = () => panel.pages.findIndex((html) => !isGetting(html));
+      await until(() => shown() >= 0, "the file's page");
+      if (panel.pages.splice(0, shown()).length > 0) {
+        // A timer may be a little early
+        assert.ok(performance.now() - start > LOADING_PAGE_MS - 5, "a file that comes at once has no page before its own");
+      }
       return panel;
     }
 
@@ -598,7 +605,7 @@ suite("Shown Version Test Suite", () => {
       const before = copiesNow();
       const panel = await editorOn(files.uri(workingCopy(), '{"ref":"HEAD~1"}'));
       const [html] = panel.pages;
-      assert.strictEqual(panel.pages.length, 1, "no page came before it");
+      assert.strictEqual(panel.pages.length, 1);
       assert.ok(isViewer(html));
       assert.strictEqual(panel.title, "data.qvd (HEAD~1)");
       assert.match(html, /<div class="file-source">data\.qvd \(HEAD~1\), read through VS Code [^<]*\d{4}[^<]*<\/div>/);
@@ -657,34 +664,34 @@ suite("Shown Version Test Suite", () => {
       const uri = vscode.Uri.file(filePath);
       const rows = {};
       for (const ref of ["HEAD~1", "HEAD", ""]) {
-        rows[ref] = (await rowsOf(await fetchedEditorOn(api.toGitUri(uri, ref)))).fileRows;
+        rows[ref] = (await rowsOf(await editorOn(api.toGitUri(uri, ref)))).fileRows;
       }
       // Before anything is committed below
       const [, head] = open;
-      const last = await fetchedEditorOn(api.toGitUri(uri, git("rev-parse", "HEAD").toString().trim()));
+      const last = await editorOn(api.toGitUri(uri, git("rev-parse", "HEAD").toString().trim()));
       rows.workingCopy = (await rowsOf(await editorOn(uri))).fileRows;
       const themes = await new QvdReader().readHeader(path.join(lego, "themes.qvd"));
       assert.deepStrictEqual(rows, { "HEAD~1": 135, HEAD: 11673, "": themes.totalRows, workingCopy: 135 });
-      const [html] = pagesOf(open[0]);
+      const [html] = open[0].pages;
       assert.match(html, /<div class="file-source">data\.qvd \(HEAD~1\), read from source control /);
 
-      const missing = await fetchedEditorOn(api.toGitUri(uri, "no-such-branch"));
-      assert.strictEqual(kindOf(pagesOf(missing)[0]), "version");
-      assert.match(pagesOf(missing)[0], /This version can&#0?39;t be found/);
+      const missing = await editorOn(api.toGitUri(uri, "no-such-branch"));
+      assert.strictEqual(kindOf(missing.pages[0]), "version");
+      assert.match(missing.pages[0], /This version can&#0?39;t be found/);
 
       // A commit's version never changes; HEAD's page is told of a commit made meanwhile, by
       // whoever, and shows it when it is asked to
-      assert.ok(!pagesOf(last)[0].includes('id="refresh-btn"'));
-      assert.ok(pagesOf(head)[0].includes('id="refresh-btn"'));
+      assert.ok(!last.pages[0].includes('id="refresh-btn"'));
+      assert.ok(head.pages[0].includes('id="refresh-btn"'));
       const states = (panel) => panel.messages.filter(({ command }) => command === "fileState").map(({ state }) => state);
       assert.deepStrictEqual(states(head), []);
       git("commit", "-qm", "themes");
       await until(() => states(head).at(-1) === "changed", "the commit");
-      assert.strictEqual(pagesOf(head).length, 1);
+      assert.strictEqual(head.pages.length, 1);
       assert.strictEqual((await rowsOf(head, { requestId: 2 })).fileRows, 11673, "its rows are still the old one's");
       await head.send({ command: "showFile", keep: { tab: "schema" } });
-      assert.strictEqual(pagesOf(head).length, 2);
-      assert.match(pagesOf(head)[1], /class="tab-button active" data-tab="schema"/);
+      assert.strictEqual(head.pages.length, 2);
+      assert.match(head.pages[1], /class="tab-button active" data-tab="schema"/);
       assert.strictEqual((await rowsOf(head, { requestId: 3 })).fileRows, themes.totalRows);
       assert.deepStrictEqual(states(last), []);
       // The looks don't make Git's extension tell of a change, which would go on forever
@@ -699,8 +706,8 @@ suite("Shown Version Test Suite", () => {
       const failing = later();
       files.set("fails slowly", () => failing.promise);
       const [slow, fails] = await Promise.all([
-        editorOn(files.uri(workingCopy(), "slow")),
-        editorOn(files.uri(workingCopy("<b>.qvd".replace(/[<>]/g, process.platform === "win32" ? "" : "$&")), "fails slowly")),
+        openingEditorOn(files.uri(workingCopy(), "slow")),
+        openingEditorOn(files.uri(workingCopy("<b>.qvd".replace(/[<>]/g, process.platform === "win32" ? "" : "$&")), "fails slowly")),
       ]);
       // The editor is VS Code's to show now, though its file hasn't come
       assert.strictEqual(slow.pages.length, 1);
@@ -719,7 +726,7 @@ suite("Shown Version Test Suite", () => {
         onLoading();
         await breaking.promise;
       };
-      const broken = await editorOn(files.uri(workingCopy(), "slow"), provider);
+      const broken = await openingEditorOn(files.uri(workingCopy(), "slow"), provider);
       assert.strictEqual(broken.pages.length, 0);
       breaking.reject(new Error("broken"));
       await until(() => broken.pages.length === 1, "why it failed");
@@ -730,7 +737,7 @@ suite("Shown Version Test Suite", () => {
       const before = copiesNow();
       const never = later();
       files.set("closed", () => never.promise);
-      const closed = await editorOn(files.uri(workingCopy(), "closed"));
+      const closed = await openingEditorOn(files.uri(workingCopy(), "closed"));
       closed.close();
       never.resolve(fs.readFileSync(colors));
       await new Promise((resolve) => setTimeout(resolve, 100));
