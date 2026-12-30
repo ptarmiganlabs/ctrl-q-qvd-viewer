@@ -2,6 +2,7 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { recordingWebview } = require("./fakes.js");
 
 // Import the message handler and the exporters
 let setupMessageHandler;
@@ -212,5 +213,53 @@ suite("Export Read Test Suite", () => {
     assert.strictEqual(errors.length, 1);
     assert.match(errors[0].message, /^Export failed: The setting ctrl-q-qvd-viewer\.exportTimeZone names "America\/Chicgo", /);
     assert.deepStrictEqual(errors[0].items, ["Open Settings"]);
+  });
+
+  test("Files made from a QVD are suggested to go to a folder on disk, never to the path of one on a server", async () => {
+    const vscode = await import("vscode");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-export-read-"));
+    const qvdPath = path.join(dir, "sales.qvd");
+    await writeQvd([{ code: "a" }], qvdPath);
+    // A QVD in a folder on a server, which the viewer reads from a copy
+    const file = {
+      onDisk: false,
+      name: "sales.qvd",
+      stem: "sales",
+      where: "memfs:/data/sales.qvd",
+      folder: () => null,
+      hold: () => ({ path: qvdPath, release: () => {}, isShown: () => true }),
+      clean: (text) => text,
+    };
+    const webview = recordingWebview();
+    setupMessageHandler({ webview }, file, new QvdReader(), {}, async () => {}, null);
+
+    const { window, workspace } = vscode;
+    const saved = { showSaveDialog: window.showSaveDialog, showQuickPick: window.showQuickPick };
+    const savedFolders = Object.getOwnPropertyDescriptor(workspace, "workspaceFolders");
+    let suggested;
+    try {
+      window.showQuickPick = async (items) => items[0];
+      window.showSaveDialog = async ({ defaultUri }) => void suggested.push(defaultUri.toString());
+      const onServer = { uri: vscode.Uri.parse("memfs:/data"), name: "data", index: 0 };
+      const onDisk = { uri: vscode.Uri.file(dir), name: "disk", index: 1 };
+      for (const [folders, expected] of [
+        [[onServer, onDisk], dir],
+        [[onServer], os.homedir()],
+        [undefined, os.homedir()],
+      ]) {
+        suggested = [];
+        Object.defineProperty(workspace, "workspaceFolders", { ...savedFolders, get: () => folders });
+        await webview.listener({ command: "exportData", format: "csv" });
+        await webview.listener({ command: "exportProfilingQvs", profilingResults: { fields: [] } });
+        assert.deepStrictEqual(
+          suggested,
+          ["sales.csv", "sales_profiling.qvs"].map((name) => vscode.Uri.file(path.join(expected, name)).toString())
+        );
+      }
+    } finally {
+      Object.assign(window, saved);
+      Object.defineProperty(workspace, "workspaceFolders", savedFolders);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
