@@ -15,6 +15,7 @@ import { checkedKeptView } from "./webview/keptView.mjs";
 import { PAGE_SIZE_SETTING, pageSize, pageSizeMessage } from "./webview/pageSize.mjs";
 import { describeFailure, describeViewerFailure } from "./webview/readFailure.mjs";
 import logger from "./logger.mjs";
+import { tell } from "./notices.mjs";
 
 /**
  * How long a file that isn't on disk may take to fetch before the editor says so
@@ -231,9 +232,9 @@ class QvdEditorProvider {
   async refreshActive() {
     const editor = [...this.editors].find(({ webviewPanel }) => webviewPanel.active);
     if (!editor) {
-      vscode.window.showInformationMessage("Open a QVD in Ctrl-Q QVD Viewer first, then refresh it.");
+      tell("Open a QVD in Ctrl-Q QVD Viewer first, then refresh it.");
     } else if (!editor.follower) {
-      vscode.window.showInformationMessage(
+      tell(
         "This editor shows a commit's version of the file, which never changes, so there is nothing to refresh."
       );
     } else {
