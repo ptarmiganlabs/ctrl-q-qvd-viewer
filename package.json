@@ -47,6 +47,19 @@
   ],
   "activationEvents": [],
   "main": "./dist/extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Until you trust the folder, its own setting for formulas in CSV exports (csvEscapeFormulas) isn't used: yours is. A QVD's older versions can't be shown from Git, as VS Code turns its own Git support off.",
+      "restrictedConfigurations": [
+        "ctrl-q-qvd-viewer.csvEscapeFormulas"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "A QVD in a folder that isn't on disk is read whole into memory, up to 1 GiB, and shown from a temporary copy. Exports are saved on disk, not in that folder."
+    }
+  },
   "contributes": {
     "commands": [
       {

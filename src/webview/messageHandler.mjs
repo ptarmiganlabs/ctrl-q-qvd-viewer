@@ -53,8 +53,9 @@ export function profilingFailure(error) {
 }
 
 /**
- * Where a file made from one that isn't on disk is suggested to go
- * @returns {string} The first folder open in VS Code that is on disk, or the user's own
+ * Where a file made from a QVD is suggested to go, when not to the QVD's own folder
+ * @returns {string} The first folder open in VS Code that is on disk, or the user's own: a
+ *   folder on a server has a path too, but on this computer that is another place, if any
  */
 function folderForFiles() {
   const onDisk = vscode.workspace.workspaceFolders?.find(({ uri }) => uri.scheme === "file");
@@ -302,7 +303,7 @@ export function setupMessageHandler(
                 format,
                 maxRows,
                 vscode,
-                workspaceFolder: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath,
+                workspaceFolder: folderForFiles(),
                 signal: jobSignal,
                 lane: readLanes.large,
                 report: (shifts) => {
