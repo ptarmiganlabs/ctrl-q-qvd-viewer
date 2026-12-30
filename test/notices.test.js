@@ -74,25 +74,31 @@ suite("Notices Test Suite", () => {
    * @param {object} [options]
    * @param {string} [options.read] - What to read in its place
    * @param {Array<string>} [options.fields] - The names of its fields
-   * @returns {Promise<{send: function(object): Promise<void>, field: string}>} What sends a
-   *   message from its page, and the first field's name
+   * @returns {Promise<{send: function(object): Promise<void>, field: string, posted: Array<object>, holds: function(): number}>}
+   *   What sends a message from its page, the first field's name, what its page is told, and
+   *   how many now hold the copy it is read from
    */
   async function editorWithLinks({ read, fields = [`Amount ${LINK}`] } = {}) {
     const [field] = fields;
     const copy = path.join(dir, "1.qvd");
     await new QvdDataFrame([1, 2, 2].map((value) => fields.map(() => value)), fields).toQvd(copy, { allowedDir: dir });
+    let holds = 0;
     const file = {
       onDisk: false,
       name: `sales.qvd (${LINK})`,
       stem: "sales",
       where: `sales.qvd (${LINK})`,
       folder: () => null,
-      hold: () => ({ path: read ?? copy, release: () => {}, isShown: () => true }),
+      hold: () => {
+        holds++;
+        return { path: read ?? copy, release: () => void holds--, isShown: () => true };
+      },
       clean: (text) => text,
     };
-    const webview = recordingWebview();
+    const posted = [];
+    const webview = recordingWebview(posted);
     setupMessageHandler({ webview }, file, new QvdReader(), {}, async () => {}, null);
-    return { send: (message) => webview.listener(message), field };
+    return { send: (message) => webview.listener(message), field, posted, holds: () => holds };
   }
 
   test("A notification's text is plain text, never a link, and otherwise as it is", () => {
@@ -178,6 +184,67 @@ suite("Notices Test Suite", () => {
     const failure = told.find((text) => text.startsWith("Export failed: "));
     assert.ok(failure && asRead(failure).toUpperCase().includes(LINK.toUpperCase()), JSON.stringify(told));
     assert.deepStrictEqual(linksIn(failure), []);
+  });
+
+  test("An export is over once its file is written, however long its message stays", async () => {
+    const { send, field, posted, holds } = await editorWithLinks();
+    // VS Code answers a message with a button once the button is clicked or the message closed
+    const messages = [];
+    vscode.window.showInformationMessage = (text, button) =>
+      new Promise((answer) => messages.push({ text, button, answer }));
+    const jobs = () => posted.filter(({ command }) => command === "jobState").map(({ busy }) => busy);
+
+    saveTo = path.join(dir, "sales.csv");
+    send({ command: "exportData", format: "csv" });
+    const deadline = Date.now() + 10000;
+    while (jobs().length < 2 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.deepStrictEqual(messages.map(({ button }) => button), ["Open Folder"], JSON.stringify(told));
+    assert.deepStrictEqual(jobs(), ["export", null], "the page's buttons are free while the message shows");
+    assert.strictEqual(holds(), 0, "nothing keeps the copy that was read");
+    await send({ command: "profileFields", fieldNames: [field] });
+    assert.ok(posted.some(({ command }) => command === "profilingResults"), "profiling runs while the message shows");
+    saveTo = path.join(dir, "sales.json");
+    await send({ command: "exportData", format: "json" });
+    assert.ok(fs.existsSync(saveTo), "so does another export");
+  });
+
+  test("The button of a message about a saved file opens the file's folder, whenever it is clicked", async () => {
+    const { send, field } = await editorWithLinks();
+    const messages = [];
+    vscode.window.showInformationMessage = (text, button) =>
+      new Promise((answer) => messages.push({ text, button, answer }));
+    const { executeCommand } = vscode.commands;
+    const opened = [];
+    vscode.commands.executeCommand = async (command, uri) => void opened.push([command, uri.fsPath]);
+    try {
+      const folders = ["first", "second", "third"].map((name) => path.join(dir, name));
+      folders.forEach((folder) => fs.mkdirSync(folder));
+      const profilingResults = [
+        { fieldName: field, totalRows: 3, uniqueValues: 2, nullCount: 0, distributions: [{ value: "2", count: 2, percentage: "66.67" }] },
+      ];
+      for (const [i, message] of [
+        { command: "exportData", format: "csv" },
+        { command: "exportData", format: "json" },
+        { command: "exportProfilingQvs", profilingResults },
+      ].entries()) {
+        saveTo = path.join(folders[i], "sales.txt");
+        await send(message);
+      }
+      assert.deepStrictEqual(messages.map(({ button }) => button), Array(3).fill("Open Folder"), JSON.stringify(told));
+      // The last first, and one closed without its button
+      messages[2].answer("Open Folder");
+      messages[1].answer(undefined);
+      messages[0].answer("Open Folder");
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepStrictEqual(opened, [
+        ["revealFileInOS", vscode.Uri.file(folders[2]).fsPath],
+        ["revealFileInOS", vscode.Uri.file(folders[0]).fsPath],
+      ]);
+    } finally {
+      vscode.commands.executeCommand = executeCommand;
+    }
   });
 
   test("Every notification is shown by the module that makes its text plain", () => {

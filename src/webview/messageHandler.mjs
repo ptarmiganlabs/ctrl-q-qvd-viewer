@@ -63,6 +63,22 @@ function folderForFiles() {
 }
 
 /**
+ * Tell the user where a file was saved, with a button that opens the folder it is in
+ *
+ * Not to be waited for: VS Code answers a message with a button once the button is clicked
+ * or the message closed, which may be hours later, or never. What saved the file is over.
+ * @param {string} text - What to tell
+ * @param {string} savedPath - The file
+ * @returns {Promise<void>} Resolves once the message is answered
+ */
+async function tellSaved(text, savedPath) {
+  const action = await tell(text, "Open Folder");
+  if (action === "Open Folder") {
+    vscode.commands.executeCommand("revealFileInOS", vscode.Uri.file(dirname(savedPath)));
+  }
+}
+
+/**
  * Create and configure the message handler for webview messages
  * @param {object} webviewPanel - The webview panel
  * @param {string|import('../shownFile.mjs').ShownFile} filePath - The QVD file: the path of one
@@ -332,18 +348,11 @@ export function setupMessageHandler(
                 note ? timeShifts : null
               );
             }
-            const action = await tell(
+            // Not awaited, so that the export ends
+            tellSaved(
               note ? `Data exported to ${savedPath}. ${note}` : `Data exported to ${savedPath}`,
-              "Open Folder"
+              savedPath
             );
-
-            if (action === "Open Folder") {
-              const folderPath = dirname(savedPath);
-              vscode.commands.executeCommand(
-                "revealFileInOS",
-                vscode.Uri.file(folderPath)
-              );
-            }
           }
         } catch (error) {
           if (signal?.aborted) {
@@ -523,18 +532,7 @@ export function setupMessageHandler(
             );
             writeFileSync(saveUri.fsPath, qvsContent, "utf8");
 
-            const action = await tell(
-              `Profiling script exported to ${basename(saveUri.fsPath)}`,
-              "Open Folder"
-            );
-
-            if (action === "Open Folder") {
-              const folderPath = dirname(saveUri.fsPath);
-              vscode.commands.executeCommand(
-                "revealFileInOS",
-                vscode.Uri.file(folderPath)
-              );
-            }
+            tellSaved(`Profiling script exported to ${basename(saveUri.fsPath)}`, saveUri.fsPath);
           }
         } catch (error) {
           tellError(
