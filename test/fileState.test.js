@@ -32,9 +32,10 @@ function fakeElement() {
 
 /**
  * A page's notice, with what it posts and says
+ * @param {object} [options] - What else createFileNotice() is given
  * @returns {object} The notice, and what a test sets and reads
  */
-function makeNotice() {
+function makeNotice(options) {
   const page = {
     element: fakeElement(),
     button: fakeElement(),
@@ -45,7 +46,7 @@ function makeNotice() {
     text: () => (page.element.hidden ? null : page.element.children[0].textContent),
     /** The notice's own button, if it has one */
     action: () => page.element.children[1],
-    is: (state) => page.notice.handleMessage({ command: "fileState", state }),
+    is: (state, text) => page.notice.handleMessage({ command: "fileState", state, text }),
   };
   page.notice = createFileNotice({
     element: page.element,
@@ -55,6 +56,7 @@ function makeNotice() {
     hasResults: () => page.results,
     onShown: () => page.shown++,
     defer: (fn) => page.deferred.push(fn),
+    ...options,
   });
   return page;
 }
@@ -120,6 +122,32 @@ suite("File State Test Suite", () => {
     page.is("same");
     assert.strictEqual(page.text(), null, "not asked for, it is quiet");
     assert.strictEqual(page.shown, 2);
+  });
+
+  test("A version that isn't on disk is told of in words of its own, with why it can't be shown", () => {
+    const page = makeNotice({ isVersion: true });
+    assert.strictEqual(page.button.title, "Show this version as it is now");
+    const said = ["changed", "writing", "gone", "incomplete"].map((state) => {
+      page.is(state);
+      return page.text();
+    });
+    assert.match(said[0], /has changed, such as after a commit.*searches, exports and profiling use that one too/);
+    said.forEach((text) => assert.doesNotMatch(text, /disk|before|need a refresh/));
+    page.results = true;
+    page.is("changed");
+    assert.match(page.text(), /Refreshing clears the profiling results/);
+
+    // Asked for, it couldn't be shown: the page stays, and says why
+    page.action().click();
+    page.is("incomplete", "Git has only a pointer.");
+    assert.match(page.text(), /the new one can't be shown\. .* Git has only a pointer\.$/);
+    assert.strictEqual(page.button.disabled, false);
+    // A reason isn't kept for the next one
+    page.is("incomplete");
+    assert.doesNotMatch(page.text(), /pointer/);
+    page.action().click();
+    page.is("same");
+    assert.strictEqual(page.text(), "This version hasn't changed since it was read.");
   });
 
   test("Refresh looks first, says when nothing has changed, and shows what has", () => {

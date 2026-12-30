@@ -271,6 +271,64 @@ suite("File Watch Test Suite", () => {
     assert.deepStrictEqual(told.at(-1), { state: "same" });
   });
 
+  test("A version that never can be shown is told as that at once, and isn't waited for", async () => {
+    const { watch, file, clock, told } = watched();
+    watch.shown("v1");
+    file.now = "v2";
+    file.whole = null;
+    watch.wake();
+    await settled();
+    await clock.pass(1000);
+    assert.deepStrictEqual(told, [{ state: "incomplete", version: "v2" }]);
+    assert.deepStrictEqual(clock.waiting(), []);
+    // Nor on the page that says why it can't be shown
+    watch.shown("v2", { failed: true });
+    await clock.pass(1000);
+    assert.deepStrictEqual(clock.waiting(), []);
+    assert.strictEqual(told.length, 1);
+  });
+
+  test("A version the page asked for and didn't get is told as that, until it is another one or somebody asks", async () => {
+    const { watch, file, clock, told } = watched();
+    watch.shown("v1");
+    file.now = "v2";
+    watch.wake();
+    await settled();
+    await clock.pass(1000);
+    assert.deepStrictEqual(told.splice(0), [{ state: "changed", version: "v2" }]);
+    watch.notShown("v2");
+    assert.deepStrictEqual(told.splice(0), [{ state: "incomplete", version: "v2" }]);
+    await clock.pass(3_600_000);
+    assert.deepStrictEqual(told, [], "it isn't tried again by itself");
+    // Nor is why taken away by whatever wakes the watch, a look that ran meanwhile included
+    watch.wake();
+    await settled();
+    await clock.pass(5000);
+    assert.deepStrictEqual(told, []);
+    // Whatever stood in its way may be gone, for whoever asks
+    await watch.look({ answer: true });
+    assert.deepStrictEqual(told.splice(0), [{ state: "changed", version: "v2" }]);
+    watch.notShown("v2");
+    told.length = 0;
+    file.now = "v3";
+    watch.wake();
+    await settled();
+    await clock.pass(1000);
+    assert.deepStrictEqual(told.splice(0), [{ state: "changed", version: "v3" }], "another version is news");
+    file.now = "v2";
+    watch.notShown("v2");
+    // One that was refused for good is told once more to whoever asks, and to nobody else
+    file.whole = null;
+    watch.notShown("v2");
+    told.length = 0;
+    watch.wake();
+    await settled();
+    await clock.pass(5000);
+    assert.deepStrictEqual(told, []);
+    await watch.look({ answer: true });
+    assert.deepStrictEqual(told, [{ state: "incomplete", version: "v2" }]);
+  });
+
   test("Whoever asks is answered, whether or not there is news", async () => {
     const { watch, file, clock, told } = watched();
     watch.shown("v1");

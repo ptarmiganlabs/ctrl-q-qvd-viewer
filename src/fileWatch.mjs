@@ -131,14 +131,16 @@ export function fileOnDisk(filePath, onRealPath) {
  *   shown; writing: it is changing, or another program holds it; incomplete: it hasn't
  *   changed for a while, but isn't whole; gone: it isn't there, or can't be reached;
  *   changed: it is another version, and whole
- * @property {string} [version] - For changed: the version
+ * @property {string} [version] - For changed: the version. For incomplete: the version, when
+ *   it can't be shown however long it is waited for
  */
 
 /**
  * Follow a file, and say when it is no longer the one shown
  * @param {object} options
- * @param {{version: function(): Promise<string>, isWhole: function(): Promise<boolean>}} options.file -
- *   The file, as fileOnDisk() makes it
+ * @param {{version: function(): Promise<string>, isWhole: function(string): Promise<boolean|null>}} options.file -
+ *   The file, as fileOnDisk() or followedVersion() makes it. isWhole is given the version
+ *   found, and gives null for one that can't be shown however long it is waited for.
  * @param {function(FileState): void} options.onState - Told what a look found, when that is
  *   something else than it was told last, or an answer was asked for
  * @param {function(): void} [options.onDiffers] - Told at once when a look finds another
@@ -157,6 +159,9 @@ export function fileOnDisk(filePath, onRealPath) {
  * @property {function(): Promise<"same"|"changed"|"gone"|"locked">} compare - What the file is
  *   now, next to the version shown. Another version is looked into.
  * @property {function(): void} startOver - Forget what the looks found, and look
+ * @property {function(string): void} notShown - The page asked for this version, and stays as
+ *   it is, as the version couldn't be shown: that is told, and stays told until the file is
+ *   another one, or an answer is asked for, which offers this version again
  * @property {function(): void} hide - The tab isn't shown: look no more
  * @property {function(): void} show - The tab is shown again: look
  * @property {function(): FileState|null} told - The last state told, null for none
@@ -168,6 +173,8 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
   let shownAt = 0;
   // Whether the page says why the file can't be read, rather than showing it
   let shownFailed = false;
+  // The version the page asked for and didn't get
+  let refusedNow = null;
   // The version last told as changed because it can be read now, though it couldn't when shown
   let triedAgain = null;
   // What the last look found that isn't the version shown, since when, and whether it was whole
@@ -257,8 +264,8 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
     // The program that held the file when it was opened may have let go of it. Told once
     // for a version, as a page that can't be made for another reason fails every time.
     if (found !== GONE && found !== triedAgain) {
-      const opens = await file.isWhole();
-      if (outOfDate()) {
+      const opens = await file.isWhole(found);
+      if (outOfDate() || opens === null) {
         return;
       }
       if (opens) {
@@ -309,6 +316,8 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
       lookLater();
       return;
     }
+    // Whether it can't be shown however long it is waited for
+    let never = false;
     const unchangedFor = clock.now() - seenAt;
     if (unchangedFor < SETTLED_MS) {
       lookIn(SETTLED_MS - unchangedFor);
@@ -323,19 +332,23 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
       // It may be a file that waits to be deleted until all who have it open close it
       onLocked?.();
     } else if (!whole) {
-      whole = await file.isWhole();
+      const opens = await file.isWhole(found);
       if (outOfDate()) {
         return;
       }
+      whole = opens === true;
+      never = opens === null;
     }
-    following = !whole && unchangedFor < GIVE_UP_MS;
-    if (whole) {
+    following = !whole && !never && unchangedFor < GIVE_UP_MS;
+    if (whole && found === refusedNow && !answerWanted) {
+      tell({ state: "incomplete", version: found });
+    } else if (whole) {
       tell({ state: "changed", version: found });
     } else if (following) {
       tell({ state: "writing" });
       lookLater();
     } else if (!(shownFailed && found === shownVersion)) {
-      tell({ state: "incomplete" });
+      tell(never ? { state: "incomplete", version: found } : { state: "incomplete" });
     }
   }
 
@@ -374,6 +387,7 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
       generation++;
       shownVersion = version;
       shownFailed = failed;
+      refusedNow = null;
       shownAt = clock.now();
       seen = null;
       following = false;
@@ -408,6 +422,16 @@ export function createFileWatch({ file, onState, onDiffers, onLocked, clock = sy
       // Whatever is found is news: the page waits for it
       answerWanted = true;
       look();
+    },
+    notShown(version) {
+      refusedNow = version;
+      seen = version;
+      seenAt = clock.now();
+      whole = false;
+      following = false;
+      cancelNext();
+      answerWanted = true;
+      tell({ state: "incomplete", version });
     },
     hide() {
       hidden = true;

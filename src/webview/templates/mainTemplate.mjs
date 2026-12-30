@@ -37,6 +37,8 @@ export const SEARCH_AS_YOU_TYPE_ROWS = 1_000_000;
  *   the grid's pages are checked against
  * @param {boolean} [header.canRefresh] - Whether the file is followed on disk, so that the
  *   page can say that it has changed, and show it again
+ * @param {string} [header.source] - For a file that isn't on disk: which version of it the page
+ *   shows, and when that was read, for the line under the header
  * @param {import('../keptView.mjs').KeptView|null} [header.kept] - What the page before this
  *   one held when it was refreshed
  * @param {object} webview - The webview object
@@ -44,7 +46,17 @@ export const SEARCH_AS_YOU_TYPE_ROWS = 1_000_000;
  * @returns {string} HTML content for the main webview
  */
 export function getHtmlForWebview(header, webview, context) {
-  const { metadata, columns, totalRows, fileSize, pageSize = 100, key = null, canRefresh = false, kept = null } = header;
+  const {
+    metadata,
+    columns,
+    totalRows,
+    fileSize,
+    pageSize = 100,
+    key = null,
+    canRefresh = false,
+    source = "",
+    kept = null,
+  } = header;
   const nonce = getNonce();
   const searchAsYouType = totalRows <= SEARCH_AS_YOU_TYPE_ROWS;
 
@@ -414,6 +426,15 @@ export function getHtmlForWebview(header, webview, context) {
             display: flex;
             justify-content: space-between;
             align-items: center;
+            flex-shrink: 0;
+        }
+        
+        /* Which version of the file this is, when it isn't the one on disk */
+        .file-source {
+            padding: 6px 20px;
+            color: var(--vscode-descriptionForeground);
+            border-bottom: 1px solid var(--vscode-panel-border);
+            overflow-wrap: anywhere;
             flex-shrink: 0;
         }
         
@@ -1292,7 +1313,9 @@ export function getHtmlForWebview(header, webview, context) {
             <div class="header-buttons">
                 ${
                   canRefresh
-                    ? html`<button class="header-button" id="refresh-btn" title="Show the file as it is on disk now">🔄 Refresh</button>`
+                    ? html`<button class="header-button" id="refresh-btn" title="${
+                        source ? "Show this version as it is now" : "Show the file as it is on disk now"
+                      }">🔄 Refresh</button>`
                     : ""
                 }
                 <div class="export-dropdown">
@@ -1307,6 +1330,7 @@ export function getHtmlForWebview(header, webview, context) {
             </div>
         </div>
         
+        ${source ? html`<div class="file-source">${source}</div>` : ""}
         <!-- What has become of the file on disk, over every tab: see fileState.js -->
         <div class="file-notice" id="file-notice" role="status" aria-live="polite" hidden></div>
         
@@ -1792,6 +1816,7 @@ export function getHtmlForWebview(header, webview, context) {
                     element: document.getElementById('file-notice'),
                     button: refreshBtn,
                     vscode,
+                    isVersion: ${scriptJson(source !== "")},
                     keep: () => whatToKeep(dataGrid),
                     hasResults: () => currentProfilingResults !== null,
                     onShown: () => dataGrid?.fileIsShown()

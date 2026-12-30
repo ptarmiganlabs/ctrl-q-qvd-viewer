@@ -117,6 +117,8 @@ export function exportOutsideBytesOf(fields) {
  * Export a QVD, asking the user what the format needs
  * @param {object} options
  * @param {string} options.filePath - The QVD file
+ * @param {string} [options.suggestedName] - The name the save dialog suggests, without its
+ *   extension; the QVD file's own unless given
  * @param {string} options.format - The export format, such as "csv"
  * @param {number} [options.maxRows=0] - Rows to export, from the first, for Qlik inline
  *   and PostgreSQL; 0 for every row
@@ -139,6 +141,7 @@ export function exportOutsideBytesOf(fields) {
  */
 export async function runExport({
   filePath,
+  suggestedName = basename(filePath, extname(filePath)),
   format,
   maxRows = 0,
   vscode,
@@ -259,7 +262,7 @@ export async function runExport({
     return await DataExporter.exportData(
       source,
       format,
-      basename(filePath, extname(filePath)),
+      suggestedName,
       vscode,
       workspaceFolder,
       maxRows,
