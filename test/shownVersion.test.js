@@ -72,6 +72,7 @@ async function until(holds, what) {
 
 const versionOf = (html) => JSON.parse(/const headerKey = (.*);/.exec(html)[1]);
 const isViewer = (html) => html.includes("const headerKey = ");
+const isGetting = (html) => html.includes('<p role="status">Getting ');
 const kindOf = (html) => /data-kind="([^"]+)"/.exec(html)?.[1];
 
 suite("Shown Version Test Suite", () => {
@@ -557,6 +558,21 @@ suite("Shown Version Test Suite", () => {
       return panel;
     }
 
+    /** The pages an editor was given, but the one that says that its file is being fetched */
+    const pagesOf = (panel) => panel.pages.filter((html) => !isGetting(html));
+
+    /**
+     * Open a file in an editor of its own, and wait for the page that shows it or says why not:
+     * one that takes a while to fetch, as Git may on a busy computer, first says so
+     * @param {vscode.Uri} uri - The file
+     * @returns {Promise<object>} Its panel
+     */
+    async function fetchedEditorOn(uri) {
+      const panel = await editorOn(uri);
+      await until(() => pagesOf(panel).length > 0, "the version's page");
+      return panel;
+    }
+
     /** Ask for a page of rows as the panel's page would, and give its answer */
     async function rowsOf(panel, { requestId = 1, headerKey = versionOf(panel.pages.at(-1)), limit = 10 } = {}) {
       await panel.send({ command: "page", requestId, offset: 0, limit, headerKey });
@@ -641,34 +657,34 @@ suite("Shown Version Test Suite", () => {
       const uri = vscode.Uri.file(filePath);
       const rows = {};
       for (const ref of ["HEAD~1", "HEAD", ""]) {
-        rows[ref] = (await rowsOf(await editorOn(api.toGitUri(uri, ref)))).fileRows;
+        rows[ref] = (await rowsOf(await fetchedEditorOn(api.toGitUri(uri, ref)))).fileRows;
       }
       // Before anything is committed below
       const [, head] = open;
-      const last = await editorOn(api.toGitUri(uri, git("rev-parse", "HEAD").toString().trim()));
+      const last = await fetchedEditorOn(api.toGitUri(uri, git("rev-parse", "HEAD").toString().trim()));
       rows.workingCopy = (await rowsOf(await editorOn(uri))).fileRows;
       const themes = await new QvdReader().readHeader(path.join(lego, "themes.qvd"));
       assert.deepStrictEqual(rows, { "HEAD~1": 135, HEAD: 11673, "": themes.totalRows, workingCopy: 135 });
-      const [html] = open[0].pages;
+      const [html] = pagesOf(open[0]);
       assert.match(html, /<div class="file-source">data\.qvd \(HEAD~1\), read from source control /);
 
-      const missing = await editorOn(api.toGitUri(uri, "no-such-branch"));
-      assert.strictEqual(kindOf(missing.pages[0]), "version");
-      assert.match(missing.pages[0], /This version can&#0?39;t be found/);
+      const missing = await fetchedEditorOn(api.toGitUri(uri, "no-such-branch"));
+      assert.strictEqual(kindOf(pagesOf(missing)[0]), "version");
+      assert.match(pagesOf(missing)[0], /This version can&#0?39;t be found/);
 
       // A commit's version never changes; HEAD's page is told of a commit made meanwhile, by
       // whoever, and shows it when it is asked to
-      assert.ok(!last.pages[0].includes('id="refresh-btn"'));
-      assert.ok(head.pages[0].includes('id="refresh-btn"'));
+      assert.ok(!pagesOf(last)[0].includes('id="refresh-btn"'));
+      assert.ok(pagesOf(head)[0].includes('id="refresh-btn"'));
       const states = (panel) => panel.messages.filter(({ command }) => command === "fileState").map(({ state }) => state);
       assert.deepStrictEqual(states(head), []);
       git("commit", "-qm", "themes");
       await until(() => states(head).at(-1) === "changed", "the commit");
-      assert.strictEqual(head.pages.length, 1);
+      assert.strictEqual(pagesOf(head).length, 1);
       assert.strictEqual((await rowsOf(head, { requestId: 2 })).fileRows, 11673, "its rows are still the old one's");
       await head.send({ command: "showFile", keep: { tab: "schema" } });
-      assert.strictEqual(head.pages.length, 2);
-      assert.match(head.pages[1], /class="tab-button active" data-tab="schema"/);
+      assert.strictEqual(pagesOf(head).length, 2);
+      assert.match(pagesOf(head)[1], /class="tab-button active" data-tab="schema"/);
       assert.strictEqual((await rowsOf(head, { requestId: 3 })).fileRows, themes.totalRows);
       assert.deepStrictEqual(states(last), []);
       // The looks don't make Git's extension tell of a change, which would go on forever
