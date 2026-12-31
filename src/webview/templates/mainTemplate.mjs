@@ -1492,7 +1492,7 @@ export function getHtmlForWebview(header, webview, context) {
     </script>
     
     <script nonce="${nonce}">
-        /* Profiling histogram chart and table, shared with the visual-analysis panel - inlined */
+        /* A profiled field's chart and table, shared with the visual-analysis panel - inlined */
         ${histogramViewJs}
     </script>
     
@@ -1560,22 +1560,6 @@ export function getHtmlForWebview(header, webview, context) {
         }
 
         /**
-         * A distribution's value in a table cell, as text, in italics for the rows with no
-         * value, apart from a value that reads the same (#250)
-         * @param {object} cell - Tabulator's cell
-         * @returns {Node} The cell's content
-         */
-        function distributionValue(cell) {
-            const text = document.createTextNode(String(cell.getValue() ?? ''));
-            if (!cell.getData().nullOrEmpty) {
-                return text;
-            }
-            const em = document.createElement('em');
-            em.appendChild(text);
-            return em;
-        }
-
-        /**
          * A date of the temporal analysis, as its wall clock: a date is held in its UTC
          * fields, whatever the time zone (#158)
          * @param {string|number|Date|null} date - The date
@@ -1594,7 +1578,8 @@ export function getHtmlForWebview(header, webview, context) {
         let dataGrid, schemaTable, metadataTable, lineageTable;
         // The notice about the file, and the Refresh button: none for a file that isn't followed
         let fileNotice = null;
-        let profilingCharts = [];
+        // Each profiled field's chart and table: see createFieldView() in histogramView.js
+        let profilingViews = [];
         let currentProfilingResults = null;
         
         // Initialize tables on load
@@ -2258,18 +2243,22 @@ export function getHtmlForWebview(header, webview, context) {
         function clearProfiling() {
             // Clear results
             currentProfilingResults = null;
-            document.getElementById('profiling-results').innerHTML = '';
+            clearProfilingViews();
             document.getElementById('profiling-status').style.display = 'none';
             document.getElementById('export-qvs-btn').style.display = 'none';
-            
-            // Destroy existing charts
-            profilingCharts.forEach(chart => chart.destroy());
-            profilingCharts = [];
             
             // Clear field selection
             const checkboxes = document.querySelectorAll('input[name="field-checkbox"]');
             checkboxes.forEach(cb => cb.checked = false);
             fileNotice?.update();
+        }
+        
+        // Take the fields' cards off the page: first their charts and tables, which
+        // Chart.js and Tabulator keep until each is destroyed
+        function clearProfilingViews() {
+            profilingViews.forEach(view => view.destroy());
+            profilingViews = [];
+            document.getElementById('profiling-results').innerHTML = '';
         }
         
         function validateFieldSelection() {
@@ -2322,12 +2311,8 @@ export function getHtmlForWebview(header, webview, context) {
 
                 currentProfilingResults = results;
                 fileNotice?.update();
+                clearProfilingViews();
                 const resultsDiv = document.getElementById('profiling-results');
-                resultsDiv.innerHTML = '';
-                
-                // Destroy existing charts
-                profilingCharts.forEach(chart => chart.destroy());
-                profilingCharts = [];
                 
                 // Display results for each field
                 results.fields.forEach((fieldResult, index) => {
@@ -3248,130 +3233,23 @@ export function getHtmlForWebview(header, webview, context) {
                 
                 resultsDiv.appendChild(card);
                 
-                // Create chart - histogram for numeric fields, bar chart for categorical
-                const ctx = canvas.getContext('2d');
-                let chart;
-                let profilingTable = null;
+                // The chart and its table - histogram for numeric fields, bar chart for categorical
+                const view = createFieldView(canvas, \`#profiling-table-\${index}\`);
+                profilingViews.push(view);
                 
-                // Helper functions for creating different chart types
-                const createHistogramChart = () => {
-                    if (chart) {
-                        chart.destroy();
-                    }
-                    
+                const showHistogram = () => {
                     // Bins over every numeric value, from the profiler
-                    const histogram = fieldResult.statistics.histogram;
-                    if (!histogram) {
+                    if (!view.showHistogram(fieldResult.statistics.histogram)) {
                         logger.error('No numeric values found for histogram');
-                        return;
                     }
-
-                    // Shared with the visual-analysis panel: see histogramView.js
-                    chart = renderHistogramChart(ctx, histogram);
-                    
-                    // Update chart in tracking array
-                    const chartIndex = profilingCharts.findIndex(c => c.canvas === canvas);
-                    if (chartIndex !== -1) {
-                        profilingCharts[chartIndex] = chart;
-                    }
-                    
-                    if (profilingTable) {
-                        profilingTable.destroy();
-                    }
-                    
-                    profilingTable = renderHistogramTable(\`#profiling-table-\${index}\`, histogram);
                 };
                 
-                const createFrequencyChart = () => {
-                    if (chart) {
-                        chart.destroy();
-                    }
-                    
-                    const topN = Math.min(20, fieldResult.distributions.length);
-                    const chartData = fieldResult.distributions.slice(0, topN);
-                    
-                    chart = new Chart(ctx, {
-                        type: 'bar',
-                        data: {
-                            labels: chartData.map(d => d.value),
-                            datasets: [{
-                                label: 'Count',
-                                data: chartData.map(d => d.count),
-                                // The rows with no value are grey, apart from a value that reads the same (#250)
-                                backgroundColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 0.6)' : 'rgba(54, 162, 235, 0.6)'),
-                                borderColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 1)' : 'rgba(54, 162, 235, 1)'),
-                                borderWidth: 1
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: true,
-                            plugins: {
-                                legend: {
-                                    display: false
-                                },
-                                title: {
-                                    display: true,
-                                    text: \`Top \${topN} Values by Frequency\`,
-                                    color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                                }
-                            },
-                            scales: {
-                                y: {
-                                    beginAtZero: true,
-                                    ticks: {
-                                        color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                                    },
-                                    grid: {
-                                        color: 'rgba(128, 128, 128, 0.2)'
-                                    }
-                                },
-                                x: {
-                                    ticks: {
-                                        color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground'),
-                                        maxRotation: 45,
-                                        minRotation: 45
-                                    },
-                                    grid: {
-                                        color: 'rgba(128, 128, 128, 0.2)'
-                                    }
-                                }
-                            }
-                        }
-                    });
-                    
-                    // Update chart in tracking array
-                    const chartIndex = profilingCharts.findIndex(c => c.canvas === canvas);
-                    if (chartIndex !== -1) {
-                        profilingCharts[chartIndex] = chart;
-                    }
-                    
-                    // Update table with frequency data
-                    if (profilingTable) {
-                        profilingTable.destroy();
-                    }
-                    
-                    profilingTable = new Tabulator(\`#profiling-table-\${index}\`, {
-                        data: fieldResult.distributions,
-                        columns: [
-                            { title: 'Value', field: 'value', headerSort: true, widthGrow: 2,
-                              formatter: distributionValue },
-                            { title: 'Count', field: 'count', headerSort: true, widthGrow: 1 },
-                            { title: 'Percentage', field: 'percentage', headerSort: true, widthGrow: 1, 
-                              formatter: (cell) => cell.getValue() + '%' }
-                        ],
-                        layout: 'fitDataStretch',
-                        pagination: true,
-                        paginationSize: 50,
-                        paginationSizeSelector: [25, 50, 100],
-                        paginationCounter: 'rows'
-                    });
-                };
+                const showFrequency = () => view.showFrequency(fieldResult.distributions);
                 
                 if (fieldResult.isNumeric && fieldResult.statistics && fieldResult.statistics.isNumeric) {
                     // Create histogram by default
                     try {
-                        createHistogramChart();
+                        showHistogram();
                     } catch (err) {
                         logger.error(\`Error creating histogram for field \${index} (\${fieldResult.fieldName}):\`, err);
                     }
@@ -3382,7 +3260,7 @@ export function getHtmlForWebview(header, webview, context) {
                     
                     if (histogramBtn && frequencyBtn) {
                         histogramBtn.addEventListener('click', function() {
-                            createHistogramChart();
+                            showHistogram();
                             this.classList.add('active');
                             this.style.background = 'var(--vscode-button-background)';
                             this.style.color = 'var(--vscode-button-foreground)';
@@ -3392,7 +3270,7 @@ export function getHtmlForWebview(header, webview, context) {
                         });
                         
                         frequencyBtn.addEventListener('click', function() {
-                            createFrequencyChart();
+                            showFrequency();
                             this.classList.add('active');
                             this.style.background = 'var(--vscode-button-background)';
                             this.style.color = 'var(--vscode-button-foreground)';
@@ -3406,14 +3284,10 @@ export function getHtmlForWebview(header, webview, context) {
                 } else {
                     // Create frequency chart for categorical fields
                     try {
-                        createFrequencyChart();
+                        showFrequency();
                     } catch (err) {
                         logger.error(\`Error creating frequency chart for field \${index} (\${fieldResult.fieldName}):\`, err);
                     }
-                }
-                
-                if (chart) {
-                    profilingCharts.push(chart);
                 }
             });
             

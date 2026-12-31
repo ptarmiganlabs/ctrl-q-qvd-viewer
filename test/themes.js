@@ -1,0 +1,76 @@
+/**
+ * What VS Code's own themes give a webview's page: the --vscode-* variables that the
+ * charts' colours come from, less their --vscode-. Read from the viewer's page in real
+ * windows of VS Code 1.151.1, and 1.105.0 where it says so.
+ */
+
+module.exports = {
+  "Dark Modern": {
+    "editor-background": "#1f1f1f",
+    foreground: "#cccccc",
+    "charts-foreground": "#cccccc",
+    "charts-lines": "rgba(204, 204, 204, 0.5)",
+    "charts-blue": "#59a4f9",
+    "charts-green": "#89d185",
+    "editorHoverWidget-background": "#202020",
+    "editorHoverWidget-foreground": "#cccccc",
+    "editorHoverWidget-border": "rgba(204, 204, 204, 0.2)",
+  },
+  "Light Modern": {
+    "editor-background": "#ffffff",
+    foreground: "#3b3b3b",
+    "charts-foreground": "#3b3b3b",
+    "charts-lines": "rgba(59, 59, 59, 0.5)",
+    "charts-blue": "#0063d3",
+    "charts-green": "#388a34",
+    "editorHoverWidget-background": "#f8f8f8",
+    "editorHoverWidget-foreground": "#3b3b3b",
+    "editorHoverWidget-border": "rgba(59, 59, 59, 0.2)",
+  },
+  "Default High Contrast": {
+    "editor-background": "#000000",
+    foreground: "#ffffff",
+    "charts-foreground": "#ffffff",
+    "charts-lines": "rgba(255, 255, 255, 0.5)",
+    "charts-blue": "#59a4f9",
+    "charts-green": "#89d185",
+    contrastBorder: "#6fc3df",
+    "editorHoverWidget-background": "#0c141f",
+    "editorHoverWidget-foreground": "#ffffff",
+    "editorHoverWidget-border": "#6fc3df",
+  },
+  "Default High Contrast Light": {
+    "editor-background": "#ffffff",
+    foreground: "#292929",
+    "charts-foreground": "#292929",
+    "charts-lines": "rgba(41, 41, 41, 0.5)",
+    "charts-blue": "#0063d3",
+    "charts-green": "#374e06",
+    contrastBorder: "#0f4a85",
+    "editorHoverWidget-background": "#ffffff",
+    "editorHoverWidget-foreground": "#292929",
+    "editorHoverWidget-border": "#0f4a85",
+  },
+  "Quiet Light, 1.105.0": {
+    "editor-background": "#f5f5f5",
+    foreground: "#616161",
+    "charts-foreground": "#616161",
+    "charts-lines": "rgba(97, 97, 97, 0.5)",
+    "charts-blue": "#1a85ff",
+    "charts-green": "#388a34",
+    "editorHoverWidget-background": "#f3f3f3",
+    "editorHoverWidget-foreground": "#616161",
+    "editorHoverWidget-border": "#c8c8c8",
+  },
+  "Solarized Light": {
+    "editor-background": "#fdf6e3",
+    foreground: "#616161",
+    "charts-foreground": "#616161",
+    "charts-lines": "rgba(97, 97, 97, 0.5)",
+    "charts-blue": "#0063d3",
+    "charts-green": "#388a34",
+    "editorHoverWidget-background": "#ccc4b0",
+    "editorHoverWidget-foreground": "#616161",
+    "editorHoverWidget-border": "rgba(97, 97, 97, 0.2)",
+  },
+};
