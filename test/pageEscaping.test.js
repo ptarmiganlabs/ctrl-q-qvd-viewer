@@ -611,8 +611,8 @@ suite("Page Escaping Test Suite", () => {
     const [fieldResult] = profileFields(rows, [FIELD]).fields;
     const html = getVisualAnalysisHtml(root, fieldResult, "<b>crafted</b>");
 
-    // Tabulator, Chart.js, the charts' colours, a field's view and the page's own
-    assertScriptsWhole(html, 5);
+    // Tabulator, Chart.js, the charts' colours, a field's view, the field's result and analysisPanel.js
+    assertScriptsWhole(html, 6);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     assert.ok(!html.includes("<b>crafted</b>"));
