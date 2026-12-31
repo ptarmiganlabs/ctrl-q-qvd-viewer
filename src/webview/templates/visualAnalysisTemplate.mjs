@@ -1,11 +1,4 @@
-import {
-  getNonce,
-  getTabulatorJs,
-  getTabulatorCss,
-  getChartJs,
-  getChartColorsJs,
-  getHistogramViewJs,
-} from "../assetLoader.mjs";
+import { getNonce, getWebviewAsset, inlineScripts } from "../assetLoader.mjs";
 import { escapeHtml, html, scriptJson } from "./escaping.mjs";
 import { createHelpIconHtml } from "../qualityMetricHelp.mjs";
 import { shownDate } from "../../qvdTemporalAnalysis.mjs";
@@ -20,11 +13,7 @@ import { shownDate } from "../../qvdTemporalAnalysis.mjs";
  */
 export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
   const nonce = getNonce();
-  const tabulatorJs = getTabulatorJs(extensionPath);
-  const tabulatorCss = getTabulatorCss(extensionPath);
-  const chartJs = getChartJs(extensionPath);
-  const chartColorsJs = getChartColorsJs(extensionPath);
-  const histogramViewJs = getHistogramViewJs(extensionPath);
+  const tabulatorCss = getWebviewAsset(extensionPath, "tabulator.min.css");
 
   // The page's body is an html`...` literal, so every value in it is escaped, and
   // only HTML that html made, such as each help icon, goes in as it is. The field's
@@ -1529,23 +1518,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
     </div>
     `}
     
-    <script nonce="${nonce}">
-        ${tabulatorJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        ${chartJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* The charts' colours, which follow the theme, shared with the QVD editor */
-        ${chartColorsJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* A profiled field's chart and table, shared with the QVD editor */
-        ${histogramViewJs}
-    </script>
+    ${inlineScripts(extensionPath, nonce, ["tabulator.min.js", "chart.umd.js", "chartColors.js", "histogramView.js"])}
     
     <script nonce="${nonce}">
         const fieldResult = ${scriptJson(fieldResult)};

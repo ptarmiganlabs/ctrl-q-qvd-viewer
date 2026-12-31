@@ -35,7 +35,7 @@ const esbuildProblemMatcherPlugin = {
  * Copy the libraries the webview inlines, Tabulator and Chart.js, into
  * dist/webview, where the webview templates read them from. Taking them from
  * their npm packages keeps their versions in package.json, where update tools
- * see them. The webviews' own shared scripts, in src/webview/client, are
+ * see them. The webviews' own scripts and styles, in src/webview/client, are
  * copied there too.
  * @type {import('esbuild').Plugin}
  */
@@ -59,18 +59,11 @@ const copyWebviewLibsPlugin = {
           path.dirname(require.resolve("chart.js")),
           "chart.umd.js"
         ),
-        "chartColors.js": path.join(__dirname, "src", "webview", "client", "chartColors.js"),
-        "histogramView.js": path.join(
-          __dirname,
-          "src",
-          "webview",
-          "client",
-          "histogramView.js"
-        ),
-        "html.js": path.join(__dirname, "src", "webview", "client", "html.js"),
-        "dataGrid.js": path.join(__dirname, "src", "webview", "client", "dataGrid.js"),
-        "fileState.js": path.join(__dirname, "src", "webview", "client", "fileState.js"),
       };
+      const clientDir = path.join(__dirname, "src", "webview", "client");
+      for (const name of fs.readdirSync(clientDir).filter((file) => /\.(js|css)$/.test(file))) {
+        libs[name] = path.join(clientDir, name);
+      }
       for (const [name, source] of Object.entries(libs)) {
         fs.copyFileSync(source, path.join(targetDir, name));
       }

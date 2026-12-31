@@ -1,15 +1,5 @@
 import * as vscode from "vscode";
-import {
-  getNonce,
-  getTabulatorJs,
-  getTabulatorCss,
-  getChartJs,
-  getChartColorsJs,
-  getHistogramViewJs,
-  getHtmlJs,
-  getDataGridJs,
-  getFileStateJs,
-} from "../assetLoader.mjs";
+import { getNonce, getWebviewAsset, inlineScripts } from "../assetLoader.mjs";
 import { FAILURE_NOTICE_CSS } from "./errorTemplate.mjs";
 import { html, scriptJson } from "./escaping.mjs";
 import DataExporter from "../../exporters/index.mjs";
@@ -61,15 +51,8 @@ export function getHtmlForWebview(header, webview, context) {
   const nonce = getNonce();
   const searchAsYouType = totalRows <= SEARCH_AS_YOU_TYPE_ROWS;
 
-  // Inline Tabulator for easier CSP compliance
-  const tabulatorJs = getTabulatorJs(context.extensionPath);
-  const tabulatorCss = getTabulatorCss(context.extensionPath);
-  const chartJs = getChartJs(context.extensionPath);
-  const chartColorsJs = getChartColorsJs(context.extensionPath);
-  const histogramViewJs = getHistogramViewJs(context.extensionPath);
-  const htmlJs = getHtmlJs(context.extensionPath);
-  const dataGridJs = getDataGridJs(context.extensionPath);
-  const fileStateJs = getFileStateJs(context.extensionPath);
+  // The page loads no style sheets or scripts: each is inlined, and allowed by the page's nonce
+  const tabulatorCss = getWebviewAsset(context.extensionPath, "tabulator.min.css");
 
   // The tab shown first: a refreshed page starts on the one it was on
   const firstTab = kept?.tab ?? "data";
@@ -1492,40 +1475,15 @@ export function getHtmlForWebview(header, webview, context) {
     </div>
     `}
     
-    <script nonce="${nonce}">
-        /* Tabulator library - inlined */
-        ${tabulatorJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* Chart.js library - inlined */
-        ${chartJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* The charts' colours, which follow the theme, shared with the visual-analysis panel - inlined */
-        ${chartColorsJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* A profiled field's chart and table, shared with the visual-analysis panel - inlined */
-        ${histogramViewJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* The Data tab's grid, which asks for a page of rows at a time - inlined */
-        ${dataGridJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* The notice that the file has changed on disk, and what a refresh keeps - inlined */
-        ${fileStateJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* escapeHtml() and the html tag, as the extension has them - inlined */
-        ${htmlJs}
-    </script>
+    ${inlineScripts(context.extensionPath, nonce, [
+      "tabulator.min.js",
+      "chart.umd.js",
+      "chartColors.js",
+      "histogramView.js",
+      "html.js",
+      "dataGrid.js",
+      "fileState.js",
+    ])}
     
     <script nonce="${nonce}">
         /* What the extension tells this page's script, written by scriptJson(): what the file says can't end this script */
