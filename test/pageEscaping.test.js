@@ -2,6 +2,7 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { format } = require("util");
 const vm = require("vm");
 const vscode = require("vscode");
 const { fakePage, scriptsOf } = require("./fakePage");
@@ -546,6 +547,23 @@ suite("Page Escaping Test Suite", () => {
       page.posted.filter((message) => message.level === "error").map((message) => message.message),
       []
     );
+  });
+
+  test("The editor page logs a field's name as it is, also one the console would read as a format", () => {
+    const metadata = { fields: [{ name: "50%s", noOfSymbols: 1 }], tableName: "Plain", offset: 0, length: 0, lineage: [] };
+    const context = { extensionPath: root, extensionUri: vscode.Uri.file(root) };
+    const page = fakePage();
+    page.load(getHtmlForWebview({ metadata, columns: ["50%s"], totalRows: 1, fileSize: 10 }, recordingWebview(), context));
+    for (const level of ["log", "error", "warn"]) {
+      const logged = page.read(`(() => {
+        let line;
+        console.${level} = (...parts) => (line = parts);
+        logger.${level}("Processing 50%s, 5%d", { row: 1 });
+        return line;
+      })()`);
+      assert.strictEqual(format(...logged), "Processing 50%s, 5%d { row: 1 }", level);
+      assert.strictEqual(page.posted.at(-1).message, "Processing 50%s, 5%d", level);
+    }
   });
 
   test("The editor page and the read-failure notice write their own markup with html, and none shows as text", () => {

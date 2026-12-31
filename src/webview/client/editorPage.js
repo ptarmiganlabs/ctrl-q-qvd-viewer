@@ -15,19 +15,20 @@
 
 const vscode = acquireVsCodeApi();
 
-// Logging helper - sends logs to extension
+// Logging helper - sends logs to extension. A message can hold a field's name, so the
+// console gets it as a value: it would act on a % in its first argument
 const logger = {
     log: (message, data) => {
         vscode.postMessage({ command: 'log', level: 'log', message, data });
-        console.log(message, data || '');
+        console.log('%s', message, data || '');
     },
     error: (message, data) => {
         vscode.postMessage({ command: 'log', level: 'error', message, data });
-        console.error(message, data || '');
+        console.error('%s', message, data || '');
     },
     warn: (message, data) => {
         vscode.postMessage({ command: 'log', level: 'warn', message, data });
-        console.warn(message, data || '');
+        console.warn('%s', message, data || '');
     }
 };
 
