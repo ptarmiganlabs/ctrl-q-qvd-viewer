@@ -204,6 +204,30 @@ export function getHtmlForWebview(header, webview, context) {
           indexTableSize: 0,
         };
 
+  // What the page's script needs of the file and the settings
+  const pageData = {
+    fields: columns ?? (metadata?.fields ?? []).map((f) => f.name),
+    totalRows,
+    // The version of the file this page shows, which each page of the grid is checked against
+    headerKey: key,
+    // Rows a page of the grid shows to begin with, and the sizes it offers
+    pageSize,
+    pageSizes: pageSizesOffered(pageSize),
+    searchAsYouType,
+    canRefresh,
+    isVersion: source !== "",
+    // What the page before this one held when it was refreshed, if there was one
+    kept,
+    // The rows of the other tabs' tables
+    schema: schemaData,
+    metadata: metadataKV,
+    lineage: lineageData,
+    // The parts of the file, in bytes, for the chart of its structure
+    structure: qvdStructureData,
+    // The metrics' help icons, by metric
+    helpIcons: helpIconsHtml(),
+  };
+
   // The page's body is an html`...` literal, so every value in it, such as each
   // field's name in the list to profile, is escaped, and only HTML that html made goes
   // in as it is. Scripts and style elements run by nonce only. Style attributes are
@@ -1499,17 +1523,17 @@ export function getHtmlForWebview(header, webview, context) {
     </script>
     
     <script nonce="${nonce}">
+        /* escapeHtml() and the html tag, as the extension has them - inlined */
+        ${htmlJs}
+    </script>
+    
+    <script nonce="${nonce}">
+        /* What the extension tells this page's script, written by scriptJson(): what the file says can't end this script */
+        const pageData = ${scriptJson(pageData)};
+    </script>
+    
+    <script nonce="${nonce}">
         const vscode = acquireVsCodeApi();
-        const totalRowsInFile = ${totalRows};
-        // Whether the Data tab searches as the user types, or at Enter only, for a large file
-        const searchAsYouType = ${searchAsYouType};
-        // Rows a page of the grid shows to begin with, and the sizes it offers
-        const pageSize = ${pageSize};
-        // The version of the file this page shows, which each page of the grid is checked against
-        const headerKey = ${scriptJson(key)};
-        const pageSizes = ${scriptJson(pageSizesOffered(pageSize))};
-        // What the page before this one held when it was refreshed, if there was one
-        const kept = ${scriptJson(kept)};
         
         // Logging helper - sends logs to extension
         const logger = {
@@ -1527,28 +1551,13 @@ export function getHtmlForWebview(header, webview, context) {
             }
         };
         
-        // Data for tables, written by scriptJson(): what the file says can't end this script
-        const schemaData = ${scriptJson(schemaData)};
-        const metadataData = ${scriptJson(metadataKV)};
-        const lineageData = ${scriptJson(lineageData)};
-
-        // The file's field names, in file order: the grid's columns, and the fields to profile
-        const availableFields = ${scriptJson(columns ?? (metadata?.fields ?? []).map((f) => f.name))};
-
-        // escapeHtml() and the html tag, as the extension has them, for the HTML this
-        // script writes: each value in an html\`...\` literal is escaped
-        ${htmlJs}
-
-        // The metrics' help icons, as the extension writes them: see createHelpIconHtml()
-        const HELP_ICONS = ${scriptJson(helpIconsHtml())};
-
         /**
          * A metric's help icon, for an html\`...\` literal to put in as it is
          * @param {string} metricKey - The metric
          * @returns {HtmlMarkup} The icon and its tooltip
          */
         function createHelpIcon(metricKey) {
-            return trustedHtml(HELP_ICONS[metricKey] ?? '');
+            return trustedHtml(pageData.helpIcons[metricKey] ?? '');
         }
 
         /**
@@ -1604,7 +1613,7 @@ export function getHtmlForWebview(header, webview, context) {
                 dataSearch.addEventListener('input', function() {
                     const text = this.value;
                     clearTimeout(searchTimer);
-                    if (searchAsYouType) {
+                    if (pageData.searchAsYouType) {
                         searchTimer = setTimeout(() => filterDataTable(text), 400);
                     }
                 });
@@ -1788,30 +1797,28 @@ export function getHtmlForWebview(header, webview, context) {
         
         // The notice that the file has changed on disk, and what a refresh puts back
         function setupFileNotice() {
-            const refreshBtn = ${canRefresh ? "document.getElementById('refresh-btn')" : "null"};
+            const refreshBtn = pageData.canRefresh ? document.getElementById('refresh-btn') : null;
             if (refreshBtn) {
                 fileNotice = createFileNotice({
                     element: document.getElementById('file-notice'),
                     button: refreshBtn,
                     vscode,
-                    isVersion: ${scriptJson(source !== "")},
+                    isVersion: pageData.isVersion,
                     keep: () => whatToKeep(dataGrid),
                     hasResults: () => currentProfilingResults !== null,
                     onShown: () => dataGrid?.fileIsShown()
                 });
             }
-            putBack(kept, {
+            putBack(pageData.kept, {
                 schema: { table: schemaTable, filter: filterSchemaTable },
                 metadata: { table: metadataTable, filter: filterMetadataTable },
                 lineage: { table: lineageTable, filter: filterLineageTable }
             });
         }
         
-        // QVD Structure Chart data (pre-calculated)
-        const qvdStructureData = ${scriptJson(qvdStructureData)};
-        
         // Initialize QVD Structure Chart
         function initQvdStructureChart() {
+            const qvdStructureData = pageData.structure;
             if (!qvdStructureData) {
                 logger.log('No QVD structure data available');
                 return;
@@ -1958,14 +1965,14 @@ export function getHtmlForWebview(header, webview, context) {
                     element: document.getElementById('data-table'),
                     status: document.getElementById('data-grid-status'),
                     searchInput: document.getElementById('data-search'),
-                    fields: availableFields,
-                    totalRows: totalRowsInFile,
-                    pageSize,
-                    pageSizes,
-                    view: kept,
-                    headerKey,
+                    fields: pageData.fields,
+                    totalRows: pageData.totalRows,
+                    pageSize: pageData.pageSize,
+                    pageSizes: pageData.pageSizes,
+                    view: pageData.kept,
+                    headerKey: pageData.headerKey,
                     vscode,
-                    searchAsYouType,
+                    searchAsYouType: pageData.searchAsYouType,
                     onCellContext: showContextMenu
                 });
             } catch (error) {
@@ -1973,7 +1980,7 @@ export function getHtmlForWebview(header, webview, context) {
             }
             
             // Initialize Schema Table
-            if (schemaData.length > 0) {
+            if (pageData.schema.length > 0) {
                 const schemaColumns = [
                     { title: "Name", field: "name", headerSort: true },
                     { title: "Number Format", field: "numberFormat", headerSort: true },
@@ -1989,7 +1996,7 @@ export function getHtmlForWebview(header, webview, context) {
                 ];
                 
                 schemaTable = new Tabulator("#schema-table", {
-                    data: schemaData,
+                    data: pageData.schema,
                     columns: schemaColumns,
                     layout: "fitDataStretch",
                     pagination: true,
@@ -2005,14 +2012,14 @@ export function getHtmlForWebview(header, webview, context) {
             }
             
             // Initialize Metadata Table
-            if (metadataData.length > 0) {
+            if (pageData.metadata.length > 0) {
                 const metadataColumns = [
                     { title: "Property", field: "key", headerSort: true, width: 250 },
                     { title: "Value", field: "value", headerSort: false }
                 ];
                 
                 metadataTable = new Tabulator("#metadata-table", {
-                    data: metadataData,
+                    data: pageData.metadata,
                     columns: metadataColumns,
                     layout: "fitDataStretch",
                     pagination: true,
@@ -2028,7 +2035,7 @@ export function getHtmlForWebview(header, webview, context) {
             }
             
             // Initialize Lineage Table
-            if (lineageData.length > 0) {
+            if (pageData.lineage.length > 0) {
                 const lineageColumns = [
                     { title: "#", field: "index", headerSort: false, width: 60 },
                     { title: "Discriminator", field: "discriminator", headerSort: false, widthGrow: 3 },
@@ -2036,7 +2043,7 @@ export function getHtmlForWebview(header, webview, context) {
                 ];
                 
                 lineageTable = new Tabulator("#lineage-table", {
-                    data: lineageData,
+                    data: pageData.lineage,
                     columns: lineageColumns,
                     layout: "fitDataStretch",
                     pagination: true,

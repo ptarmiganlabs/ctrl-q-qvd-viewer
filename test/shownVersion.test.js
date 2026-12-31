@@ -3,6 +3,7 @@ const { execFileSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { pageDataOf } = require("./fakePage");
 const { fakePanel, filesNotOnDisk, recordingWebview } = require("./fakes");
 
 const root = path.join(__dirname, "..");
@@ -71,8 +72,8 @@ async function until(holds, what) {
   }
 }
 
-const versionOf = (html) => JSON.parse(/const headerKey = (.*);/.exec(html)[1]);
-const isViewer = (html) => html.includes("const headerKey = ");
+const versionOf = (html) => pageDataOf(html).headerKey;
+const isViewer = (html) => pageDataOf(html) !== null;
 const isGetting = (html) => html.includes('<p role="status">Getting ');
 const kindOf = (html) => /data-kind="([^"]+)"/.exec(html)?.[1];
 
@@ -990,7 +991,7 @@ suite("Shown Version Test Suite", () => {
       const provider = newProvider();
       const panel = await editorOn(files.uri(workingCopy(), '{"ref":"main"}'), provider);
       assert.ok(panel.pages[0].includes('title="Show this version as it is now"'));
-      assert.match(panel.pages[0], /isVersion: true/);
+      assert.strictEqual(pageDataOf(panel.pages[0]).isVersion, true);
       const [firstCopy] = copiesNow();
       const asked = later();
       const answer = later();

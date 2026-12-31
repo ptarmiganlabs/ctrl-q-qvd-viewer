@@ -2,6 +2,7 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { pageDataOf } = require("./fakePage");
 const { fakePanel } = require("./fakes");
 
 const root = path.join(__dirname, "..");
@@ -87,7 +88,7 @@ function newProvider() {
 }
 
 /** The version of the file a page was made from */
-const versionOf = (html) => JSON.parse(/const headerKey = (.*);/.exec(html)[1]);
+const versionOf = (html) => pageDataOf(html).headerKey;
 const isViewer = (html) => html.includes("Ctrl-Q QVD File Viewer");
 const kindOf = (html) => /data-kind="([^"]+)"/.exec(html)?.[1];
 
@@ -212,8 +213,8 @@ suite("Refresh Test Suite", () => {
     assert.strictEqual(panel.pages.length, 2);
     const html = panel.pages[1];
     assert.strictEqual(versionOf(html), (await new QvdReader().readHeader(filePath)).key);
-    assert.ok(html.includes("const totalRowsInFile = 11673;"));
-    const kept = JSON.parse(/const kept = (.*);/.exec(html)[1]);
+    const { totalRows, kept } = pageDataOf(html);
+    assert.strictEqual(totalRows, 11673);
     assert.strictEqual(kept.tab, "schema");
     assert.strictEqual(kept.search, "</script><b>");
     assert.deepStrictEqual(kept.sort, { fieldIndex: 1, descending: true });

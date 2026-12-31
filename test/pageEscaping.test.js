@@ -384,8 +384,8 @@ suite("Page Escaping Test Suite", () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
     // Tabulator, Chart.js, the charts' colours, a field's view, the Data tab's grid, the file's
-    // notice and the page's own
-    assertScriptsWhole(html, 7);
+    // notice, the html tag, the page's data and its own script
+    assertScriptsWhole(html, 9);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // The field list to profile names the field, as text
@@ -394,19 +394,19 @@ suite("Page Escaping Test Suite", () => {
     // The page's script reads the header as the file says it
     const page = fakePage();
     page.load(html);
-    const [field, id] = page.read("schemaData");
+    const [field, id] = page.read("pageData.schema");
     assert.strictEqual(field.name, FIELD);
     assert.strictEqual(field.comment, COMMENT);
     // The Schema tab shows a field's number format, the only type a QVD field has
     assert.deepStrictEqual([id.name, id.numberFormat, id.format], ["Id", "INTEGER", "###0"]);
-    const metadata = Object.fromEntries(page.read("metadataData").map(({ key, value }) => [key, value]));
+    const metadata = Object.fromEntries(page.read("pageData.metadata").map(({ key, value }) => [key, value]));
     assert.strictEqual(metadata["Table Name"], TABLE_NAME);
     assert.strictEqual(metadata["Comment"], `${ESCAPE}${LS}${PS}`);
     assert.strictEqual(metadata["Creator Document"], ESCAPE);
-    assert.strictEqual(page.read("lineageData")[0].statement, STATEMENT);
-    assert.deepStrictEqual(page.read("availableFields"), [FIELD, "Id"]);
+    assert.strictEqual(page.read("pageData.lineage")[0].statement, STATEMENT);
+    assert.deepStrictEqual(page.read("pageData.fields"), [FIELD, "Id"]);
     // Its help icons are the extension's
-    assert.deepStrictEqual(page.read("HELP_ICONS"), helpIconsHtml());
+    assert.deepStrictEqual(page.read("pageData.helpIcons"), helpIconsHtml());
   });
 
   test("The editor page writes the file's field names and values into the page as text", async () => {
@@ -423,7 +423,7 @@ suite("Page Escaping Test Suite", () => {
     const loaded = table.options.ajaxRequestFunc("qvd:rows", {}, { page: 1, size: 100 });
     // As JSON, which is how VS Code sends it: the page's objects are its own realm's.
     // With the version of the file the page was made from
-    const headerKey = page.read("headerKey");
+    const headerKey = page.read("pageData.headerKey");
     assert.strictEqual(typeof headerKey, "string");
     assert.deepStrictEqual(
       JSON.parse(JSON.stringify(page.posted.filter((message) => message.command === "page"))),
@@ -790,7 +790,7 @@ suite("Page Escaping Test Suite", () => {
       searches: { schema: "</script><b>", metadata: "", lineage: "" },
     };
     const { html } = await openPage(crafted, { follower, keep });
-    assertScriptsWhole(html, 7);
+    assertScriptsWhole(html, 9);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // Its tab is the one shown first, and no other
