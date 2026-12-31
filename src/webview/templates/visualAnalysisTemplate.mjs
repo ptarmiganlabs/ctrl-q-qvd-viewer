@@ -28,6 +28,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
     <title>Profiling: ${escapeHtml(fieldResult.fieldName)}</title>
     <style nonce="${nonce}">
         ${getWebviewAsset(extensionPath, "tabulator.min.css")}
+        ${getWebviewAsset(extensionPath, "shared.css")}
         ${getWebviewAsset(extensionPath, "analysisPanel.css")}
     </style>
 </head>
@@ -889,7 +890,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                           fieldResult.qualityMetrics.assessment.qualityScore
                         }/100 - ${fieldResult.qualityMetrics.assessment.qualityLevel}
                     </span>
-                    <span class="beta-badge">Beta</span>
+                    <span class="beta-badge-profiling">Beta</span>
                 </div>
                 ${createHelpIconHtml("dataQualityAssessment")}
             </div>

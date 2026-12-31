@@ -224,6 +224,7 @@ export function getHtmlForWebview(header, webview, context) {
     <title>Ctrl-Q QVD Viewer</title>
     <style nonce="${nonce}">
         ${getWebviewAsset(context.extensionPath, "tabulator.min.css")}
+        ${getWebviewAsset(context.extensionPath, "shared.css")}
         ${getWebviewAsset(context.extensionPath, "editorPage.css")}
         /* Why the file's rows couldn't be read, in the Data tab */
         ${FAILURE_NOTICE_CSS}

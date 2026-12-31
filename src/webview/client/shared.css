@@ -1,0 +1,355 @@
+/*
+ * What the QVD editor and the visual-analysis panel share: their tables' look, and a
+ * profiled field's cards. Each page inlines it after Tabulator's styles and before its
+ * own, which set what differs.
+ */
+
+/* Tabulator overrides for VSCode theme */
+.tabulator {
+    background-color: var(--vscode-editor-background);
+    border: none;
+    font-size: var(--vscode-font-size, 13px);
+}
+
+.tabulator .tabulator-header {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    border-bottom: 2px solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+}
+
+.tabulator .tabulator-header .tabulator-col {
+    background-color: var(--vscode-list-activeSelectionBackground);
+    border-right: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+}
+
+.tabulator .tabulator-header .tabulator-col .tabulator-col-content {
+    padding: 8px;
+    color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+    font-weight: 600;
+}
+
+.tabulator .tabulator-tableholder .tabulator-table {
+    background-color: var(--vscode-editor-background);
+    color: var(--vscode-foreground);
+}
+
+.tabulator-row {
+    background-color: var(--vscode-list-inactiveSelectionBackground, rgba(128, 128, 128, 0.15));
+    border-bottom: 1px solid var(--vscode-contrastBorder, var(--vscode-panel-border));
+    color: var(--vscode-foreground);
+}
+
+.tabulator-row.tabulator-row-even {
+    background-color: var(--vscode-list-inactiveSelectionBackground, rgba(128, 128, 128, 0.25));
+}
+
+.tabulator-row:hover {
+    background-color: var(--vscode-list-hoverBackground) !important;
+    color: var(--vscode-list-hoverForeground, var(--vscode-foreground)) !important;
+}
+
+.tabulator-cell {
+    border-right: 1px solid var(--vscode-widget-border, var(--vscode-panel-border));
+    padding: 6px 8px;
+    color: var(--vscode-foreground);
+}
+
+.tabulator-footer {
+    background-color: var(--vscode-sideBar-background, var(--vscode-editor-background)) !important;
+    border-top: 2px solid var(--vscode-contrastBorder, var(--vscode-panel-border)) !important;
+    color: var(--vscode-foreground) !important;
+    padding: 10px 8px !important;
+    font-weight: 600 !important;
+}
+
+.tabulator-footer .tabulator-page {
+    background-color: var(--vscode-button-background) !important;
+    color: var(--vscode-button-foreground) !important;
+    border: 1px solid var(--vscode-contrastBorder, var(--vscode-button-border)) !important;
+    margin: 0 3px;
+    border-radius: 3px;
+    padding: 6px 10px;
+    font-weight: 600 !important;
+    min-width: 32px;
+    text-align: center;
+}
+
+.tabulator-footer .tabulator-page:not(:disabled) {
+    cursor: pointer;
+}
+
+.tabulator-footer .tabulator-page:not(:disabled):hover {
+    background-color: var(--vscode-button-hoverBackground) !important;
+    border-color: var(--vscode-focusBorder, var(--vscode-button-border)) !important;
+}
+
+.tabulator-footer .tabulator-page.active {
+    background-color: var(--vscode-button-hoverBackground) !important;
+    border-color: var(--vscode-focusBorder) !important;
+    font-weight: 700 !important;
+}
+
+/* Tabulator disables a page button with the disabled attribute. Its own hover rule
+   gives disabled buttons a pointer too, and outranks this one without !important */
+.tabulator-footer .tabulator-page:disabled {
+    opacity: 0.4 !important;
+    cursor: not-allowed !important;
+}
+
+/* Override Tabulator's hardcoded #555 color for paginator */
+.tabulator .tabulator-footer .tabulator-paginator {
+    color: var(--vscode-foreground) !important;
+}
+
+/* Improve pagination text visibility */
+.tabulator .tabulator-footer .tabulator-page-counter {
+    color: var(--vscode-foreground) !important;
+    font-weight: 600 !important;
+    opacity: 1 !important;
+}
+
+.tabulator .tabulator-footer .tabulator-page-size {
+    color: var(--vscode-foreground) !important;
+    font-weight: 600 !important;
+}
+
+/* The page size <select> itself has class tabulator-page-size */
+.tabulator .tabulator-footer select.tabulator-page-size {
+    background-color: var(--vscode-dropdown-background) !important;
+    color: var(--vscode-dropdown-foreground) !important;
+    border: 1px solid var(--vscode-dropdown-border, var(--vscode-contrastBorder)) !important;
+    padding: 4px 8px;
+    border-radius: 3px;
+    font-weight: 600;
+}
+
+.stats-container {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+}
+
+.stat-item {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--vscode-input-background);
+    padding: 8px 12px;
+    border-radius: 3px;
+    border: 1px solid var(--vscode-input-border);
+}
+
+.stat-label {
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.85em;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.stat-value {
+    font-weight: 600;
+    font-size: 1.1em;
+    color: var(--vscode-foreground);
+}
+
+.quality-card {
+    background-color: var(--vscode-textBlockQuote-background);
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 4px;
+    padding: 15px;
+}
+
+.quality-card.quality-good {
+    border-left: 4px solid #10b981;
+}
+
+.quality-card.quality-warning {
+    border-left: 4px solid #f59e0b;
+}
+
+.quality-card.quality-error {
+    border-left: 4px solid #ef4444;
+}
+
+.quality-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 15px;
+}
+
+.quality-score-container {
+    position: relative;
+    display: inline-block;
+}
+
+.beta-badge-profiling {
+    position: absolute;
+    top: -6px;
+    right: -8px;
+    font-size: 0.55em;
+    font-weight: 700;
+    padding: 2px 5px;
+    border-radius: 3px;
+    background-color: var(--vscode-statusBarItem-warningBackground);
+    color: var(--vscode-statusBarItem-warningForeground);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.quality-score {
+    font-size: 1.2em;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 4px;
+    background-color: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+}
+
+.quality-score.good {
+    background-color: #10b981;
+    color: #fff;
+}
+
+.quality-score.warning {
+    background-color: #f59e0b;
+    color: #000;
+}
+
+.quality-score.error {
+    background-color: #ef4444;
+    color: #fff;
+}
+
+.quality-section {
+    margin-bottom: 12px;
+}
+
+.quality-metric-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 8px;
+}
+
+.quality-metric-item {
+    background-color: var(--vscode-input-background);
+    padding: 8px 12px;
+    border-radius: 3px;
+    border: 1px solid var(--vscode-input-border);
+}
+
+.quality-metric-label {
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.85em;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.quality-metric-help {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background-color: var(--vscode-badge-background);
+    color: var(--vscode-badge-foreground);
+    font-size: 10px;
+    font-weight: bold;
+    cursor: help;
+    position: relative;
+    flex-shrink: 0;
+}
+
+.quality-metric-help:hover {
+    background-color: var(--vscode-button-hoverBackground);
+}
+
+.quality-metric-tooltip {
+    visibility: hidden;
+    opacity: 0;
+    position: absolute;
+    z-index: 10000;
+    background-color: var(--vscode-editorHoverWidget-background);
+    border: 1px solid var(--vscode-editorHoverWidget-border);
+    color: var(--vscode-editorHoverWidget-foreground);
+    padding: 8px 12px;
+    border-radius: 4px;
+    font-size: 0.85em;
+    line-height: 1.4;
+    max-width: 300px;
+    width: max-content;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    left: 25px;
+    top: 50%;
+    transform: translateY(-50%);
+    white-space: pre-line;
+    transition: opacity 0.15s ease-in-out, visibility 0s linear 0.2s;
+}
+
+/* Invisible bridge to keep tooltip open when moving mouse - extends from icon to tooltip */
+.quality-metric-tooltip::before {
+    content: '';
+    position: absolute;
+    left: -25px;
+    top: -10px;
+    bottom: -10px;
+    width: 30px;
+}
+
+.quality-metric-help:hover .quality-metric-tooltip,
+.quality-metric-tooltip:hover {
+    visibility: visible;
+    opacity: 1;
+    transition-delay: 0s;
+}
+
+.quality-metric-tooltip a {
+    color: var(--vscode-textLink-foreground);
+    text-decoration: none;
+}
+
+.quality-metric-tooltip a:hover {
+    text-decoration: underline;
+}
+
+.quality-metric-value {
+    font-weight: 600;
+    color: var(--vscode-foreground);
+    font-size: 1em;
+}
+
+.quality-recommendation {
+    margin-top: 12px;
+    padding: 10px;
+    background-color: var(--vscode-input-background);
+    border-left: 3px solid var(--vscode-focusBorder);
+    border-radius: 2px;
+    font-size: 0.9em;
+    color: var(--vscode-foreground);
+}
+
+.quality-issues {
+    margin-top: 12px;
+}
+
+.quality-issue-item {
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    border-radius: 3px;
+    font-size: 0.9em;
+}
+
+.quality-issue-item.error {
+    background-color: rgba(239, 68, 68, 0.1);
+    border-left: 3px solid #ef4444;
+}
+
+.quality-issue-item.warning {
+    background-color: rgba(245, 158, 11, 0.1);
+    border-left: 3px solid #f59e0b;
+}
