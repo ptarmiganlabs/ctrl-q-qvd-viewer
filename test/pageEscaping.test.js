@@ -4,6 +4,7 @@ const os = require("os");
 const path = require("path");
 const vm = require("vm");
 const vscode = require("vscode");
+const { fakePage, scriptsOf } = require("./fakePage");
 const { recordingWebview } = require("./fakes");
 // The one table of escapes, from the file the extension imports and the page inlines
 const { HTML_ESCAPES } = require("../src/webview/client/html.js");
@@ -169,27 +170,6 @@ function nonceOf(html) {
 }
 
 /**
- * A page's script elements as the HTML parser finds them: each runs from its start
- * tag to the first </script after it, whatever that means to the script
- * @param {string} html - The page
- * @returns {Array<{tag: string, code: string}>} Its scripts
- */
-function scriptsOf(html) {
-  const lower = html.toLowerCase();
-  const start = /<script\b[^>]*>/gi;
-  const scripts = [];
-  let match;
-  while ((match = start.exec(html))) {
-    const from = match.index + match[0].length;
-    const end = lower.indexOf("</script", from);
-    assert.ok(end >= 0, "each script ends");
-    scripts.push({ tag: match[0], code: html.slice(from, end) });
-    start.lastIndex = end;
-  }
-  return scripts;
-}
-
-/**
  * Check that a page has its own scripts and no others, each whole: none ended early,
  * none without the nonce, and each parses
  * @param {string} html - The page
@@ -251,137 +231,6 @@ function assertStrictCsp(html) {
   assert.ok(html.includes("form-action 'none'; base-uri 'none';"));
   assert.ok(!/style-src(-elem)? [^;]*'unsafe-inline'/.test(html), "no style element without the nonce");
   assert.deepStrictEqual(html.match(/<style\b[^>]*>/gi), [`<style nonce="${nonce}">`], "one style element, the page's own");
-}
-
-/**
- * A page for a webview's own scripts to run in: just enough of the DOM, Tabulator and
- * Chart.js for them. It keeps the HTML they write, the elements they make, the tables
- * they build and what they post to the extension.
- * @returns {object} The page
- */
-function fakePage() {
-  const page = {
-    written: [],
-    untagged: [],
-    created: [],
-    tables: [],
-    posted: [],
-    listeners: {},
-    elements: new Map(),
-    // What document.querySelectorAll() finds, by selector: nothing unless a test says
-    queries: new Map(),
-  };
-  const element = (tagName = "div") => {
-    let html = "";
-    const classes = new Set();
-    const el = {
-      tagName: tagName.toUpperCase(),
-      style: {},
-      dataset: {},
-      // An element's own listeners, by type, for a test to click it
-      listeners: {},
-      classList: {
-        add: (name) => classes.add(name),
-        remove: (name) => classes.delete(name),
-        toggle: (name) => (classes.has(name) ? classes.delete(name) : classes.add(name)),
-        contains: (name) => classes.has(name),
-      },
-      children: [],
-      textContent: "",
-      value: "",
-      appendChild(child) {
-        this.children.push(child);
-        return child;
-      },
-      append(...children) {
-        this.children.push(...children);
-      },
-      replaceChildren(...children) {
-        this.children = children;
-      },
-      addEventListener(type, listener) {
-        (this.listeners[type] ??= []).push(listener);
-      },
-      querySelector: () => element(),
-      querySelectorAll: () => [],
-      getContext: () => ({}),
-      getAttribute: () => null,
-      getBoundingClientRect: () => ({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }),
-    };
-    Object.defineProperty(el, "innerHTML", {
-      get: () => html,
-      set: (value) => {
-        html = String(value);
-        page.written.push(html);
-        // HTML the page's script wrote other than with html\`...\`, whose values it escapes
-        if (html !== "" && value?.constructor?.name !== "HtmlMarkup") {
-          page.untagged.push(html);
-        }
-      },
-    });
-    page.created.push(el);
-    return el;
-  };
-  const document = {
-    body: element("body"),
-    getElementById(id) {
-      if (!page.elements.has(id)) {
-        page.elements.set(id, element());
-      }
-      return page.elements.get(id);
-    },
-    createElement: element,
-    createTextNode: (data) => ({ nodeType: 3, data }),
-    querySelector: (selector) => page.queries.get(selector)?.[0] ?? null,
-    querySelectorAll: (selector) => page.queries.get(selector) ?? [],
-    addEventListener() {},
-  };
-  const context = vm.createContext({
-    document,
-    Tabulator: class {
-      constructor(selector, options) {
-        page.tables.push({ selector, options });
-      }
-      on() {}
-      destroy() {}
-      redraw() {}
-      setFilter() {}
-      clearFilter() {}
-      setPage() {}
-      getPage() {
-        return 1;
-      }
-      getColumns() {
-        return [];
-      }
-    },
-    Chart: class {
-      destroy() {}
-    },
-    acquireVsCodeApi: () => ({ postMessage: (message) => page.posted.push(message) }),
-    getComputedStyle: () => ({ backgroundColor: "rgb(30, 30, 30)", getPropertyValue: () => "#cccccc" }),
-    setTimeout: () => 0,
-    clearTimeout: () => {},
-    innerWidth: 1200,
-    console: { log() {}, warn() {}, error() {} },
-    addEventListener: (type, listener) => (page.listeners[type] ??= []).push(listener),
-  });
-  context.window = context;
-  // Each script the page runs after Tabulator's and Chart.js's, which are its first two
-  page.load = (html) => {
-    for (const { code } of scriptsOf(html).slice(2)) {
-      vm.runInContext(code, context);
-    }
-  };
-  page.dispatch = (type, event = {}) => (page.listeners[type] ?? []).forEach((listener) => listener(event));
-  // An element by its id, as the page's script gets it
-  page.byId = (id) => document.getElementById(id);
-  // A click on an element, as its own listeners take it
-  page.click = (target) =>
-    (target.listeners?.click ?? []).forEach((listener) => listener.call(target, { stopPropagation() {} }));
-  // A value of the page's script, as it reads it
-  page.read = (name) => JSON.parse(vm.runInContext(`JSON.stringify(${name})`, context));
-  return page;
 }
 
 suite("Page Escaping Test Suite", () => {
@@ -534,7 +383,7 @@ suite("Page Escaping Test Suite", () => {
   test("A QVD's header can't end the editor page's scripts, or add to its markup", async () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
-    // Tabulator, Chart.js, the histogram view, the Data tab's grid, the file's notice and the page's own
+    // Tabulator, Chart.js, a field's view, the Data tab's grid, the file's notice and the page's own
     assertScriptsWhole(html, 6);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
@@ -762,7 +611,7 @@ suite("Page Escaping Test Suite", () => {
     const [fieldResult] = profileFields(rows, [FIELD]).fields;
     const html = getVisualAnalysisHtml(root, fieldResult, "<b>crafted</b>");
 
-    // Tabulator, Chart.js, the histogram view and the page's own
+    // Tabulator, Chart.js, a field's view and the page's own
     assertScriptsWhole(html, 4);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
