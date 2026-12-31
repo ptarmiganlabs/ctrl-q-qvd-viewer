@@ -64,6 +64,17 @@ export function getChartJs(extensionPath) {
 }
 
 /**
+ * Get the charts' colours, which follow the theme, shared by both webviews,
+ * inlined as string: see src/webview/client/chartColors.js
+ * @param {string} extensionPath - The extension path
+ * @returns {string} Script content
+ */
+export function getChartColorsJs(extensionPath) {
+  const scriptPath = join(extensionPath, "dist", "webview", "chartColors.js");
+  return readFileSync(scriptPath, "utf8");
+}
+
+/**
  * Get the profiling histogram's chart and table script, shared by both
  * webviews, inlined as string
  * @param {string} extensionPath - The extension path

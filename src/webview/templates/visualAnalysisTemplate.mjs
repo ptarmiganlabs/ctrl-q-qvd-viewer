@@ -3,6 +3,7 @@ import {
   getTabulatorJs,
   getTabulatorCss,
   getChartJs,
+  getChartColorsJs,
   getHistogramViewJs,
 } from "../assetLoader.mjs";
 import { escapeHtml, html, scriptJson } from "./escaping.mjs";
@@ -22,6 +23,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
   const tabulatorJs = getTabulatorJs(extensionPath);
   const tabulatorCss = getTabulatorCss(extensionPath);
   const chartJs = getChartJs(extensionPath);
+  const chartColorsJs = getChartColorsJs(extensionPath);
   const histogramViewJs = getHistogramViewJs(extensionPath);
 
   // The page's body is an html`...` literal, so every value in it is escaped, and
@@ -1536,142 +1538,33 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
     </script>
     
     <script nonce="${nonce}">
-        /* Profiling histogram chart and table, shared with the QVD editor */
+        /* The charts' colours, which follow the theme, shared with the QVD editor */
+        ${chartColorsJs}
+    </script>
+    
+    <script nonce="${nonce}">
+        /* A profiled field's chart and table, shared with the QVD editor */
         ${histogramViewJs}
     </script>
     
     <script nonce="${nonce}">
         const fieldResult = ${scriptJson(fieldResult)};
         
-        // Create chart
-        const ctx = document.getElementById('profiling-chart').getContext('2d');
-        let currentChart = null;
-        let currentTable = null;
+        // The field's chart and table: see histogramView.js
+        const view = createFieldView(document.getElementById('profiling-chart'), '#profiling-table');
+        chartTheme.follow();
         
-        function createHistogram() {
-            if (currentChart) {
-                currentChart.destroy();
-            }
-            
-            // Bins over every numeric value, from the profiler
-            const histogram = fieldResult.statistics.histogram;
-            if (!histogram) {
-                return;
-            }
-
-            // Shared with the QVD editor: see histogramView.js
-            currentChart = renderHistogramChart(ctx, histogram);
-            
-            if (currentTable) {
-                currentTable.destroy();
-            }
-            
-            currentTable = renderHistogramTable('#profiling-table', histogram);
-        }
-        
-        /**
-         * A distribution's value in a table cell, as text, in italics for the rows with no
-         * value, apart from a value that reads the same (#250)
-         * @param {object} cell - Tabulator's cell
-         * @returns {Node} The cell's content
-         */
-        function distributionValue(cell) {
-            const text = document.createTextNode(String(cell.getValue() ?? ''));
-            if (!cell.getData().nullOrEmpty) {
-                return text;
-            }
-            const em = document.createElement('em');
-            em.appendChild(text);
-            return em;
-        }
-
-        function createFrequencyChart() {
-            if (currentChart) {
-                currentChart.destroy();
-            }
-            
-            const topN = Math.min(20, fieldResult.distributions.length);
-            const chartData = fieldResult.distributions.slice(0, topN);
-            
-            currentChart = new Chart(ctx, {
-                type: 'bar',
-                data: {
-                    labels: chartData.map(d => d.value),
-                    datasets: [{
-                        label: 'Count',
-                        data: chartData.map(d => d.count),
-                        // The rows with no value are grey, apart from a value that reads the same (#250)
-                        backgroundColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 0.6)' : 'rgba(54, 162, 235, 0.6)'),
-                        borderColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 1)' : 'rgba(54, 162, 235, 1)'),
-                        borderWidth: 1
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: true,
-                    plugins: {
-                        legend: {
-                            display: false
-                        },
-                        title: {
-                            display: true,
-                            text: \`Top \${topN} Values by Frequency\`,
-                            color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                        }
-                    },
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            ticks: {
-                                color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                            },
-                            grid: {
-                                color: 'rgba(128, 128, 128, 0.2)'
-                            }
-                        },
-                        x: {
-                            ticks: {
-                                color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground'),
-                                maxRotation: 45,
-                                minRotation: 45
-                            },
-                            grid: {
-                                color: 'rgba(128, 128, 128, 0.2)'
-                            }
-                        }
-                    }
-                }
-            });
-            
-            // Update table with frequency data
-            if (currentTable) {
-                currentTable.destroy();
-            }
-            
-            currentTable = new Tabulator('#profiling-table', {
-                data: fieldResult.distributions,
-                columns: [
-                    { title: 'Value', field: 'value', headerSort: true, widthGrow: 2,
-                      formatter: distributionValue },
-                    { title: 'Count', field: 'count', headerSort: true, widthGrow: 1 },
-                    { title: 'Percentage', field: 'percentage', headerSort: true, widthGrow: 1, 
-                      formatter: (cell) => cell.getValue() + '%' }
-                ],
-                layout: 'fitDataStretch',
-                pagination: true,
-                paginationSize: 50,
-                paginationSizeSelector: [25, 50, 100],
-                paginationCounter: 'rows'
-            });
-        }
+        // Bins over every numeric value, from the profiler
+        const showHistogram = () => view.showHistogram(fieldResult.statistics.histogram);
+        const showFrequency = () => view.showFrequency(fieldResult.distributions);
         
         // Create initial chart based on field type
         if (fieldResult.isNumeric && fieldResult.statistics && fieldResult.statistics.isNumeric) {
-            createHistogram();
+            showHistogram();
             
             // Add event listeners for chart toggle buttons
             document.getElementById('btn-histogram').addEventListener('click', function() {
-                createHistogram();
+                showHistogram();
                 document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
                 this.classList.add('active');
                 this.style.background = 'var(--vscode-button-background)';
@@ -1681,7 +1574,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
             });
             
             document.getElementById('btn-frequency').addEventListener('click', function() {
-                createFrequencyChart();
+                showFrequency();
                 document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
                 this.classList.add('active');
                 this.style.background = 'var(--vscode-button-background)';
@@ -1690,7 +1583,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
                 document.getElementById('btn-histogram').style.color = 'var(--vscode-button-secondaryForeground)';
             });
         } else {
-            createFrequencyChart();
+            showFrequency();
         }
     </script>
 </body>

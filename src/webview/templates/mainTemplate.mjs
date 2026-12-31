@@ -4,6 +4,7 @@ import {
   getTabulatorJs,
   getTabulatorCss,
   getChartJs,
+  getChartColorsJs,
   getHistogramViewJs,
   getHtmlJs,
   getDataGridJs,
@@ -64,6 +65,7 @@ export function getHtmlForWebview(header, webview, context) {
   const tabulatorJs = getTabulatorJs(context.extensionPath);
   const tabulatorCss = getTabulatorCss(context.extensionPath);
   const chartJs = getChartJs(context.extensionPath);
+  const chartColorsJs = getChartColorsJs(context.extensionPath);
   const histogramViewJs = getHistogramViewJs(context.extensionPath);
   const htmlJs = getHtmlJs(context.extensionPath);
   const dataGridJs = getDataGridJs(context.extensionPath);
@@ -190,21 +192,6 @@ export function getHtmlForWebview(header, webview, context) {
           // Field offsets are RELATIVE to start of symbol tables section, not absolute
           const headerSize = fileSize - symbolTablesSize - indexTableSize;
 
-          // Debug logging
-          console.log("QVD Structure Debug:", {
-            fileSize,
-            symbolTablesSize,
-            indexTableSize,
-            calculatedHeaderSize: headerSize,
-            indexTableOffset: metadata.offset,
-            firstFieldOffset: metadata.fields[0]?.offset,
-            verification: {
-              sum: headerSize + symbolTablesSize + indexTableSize,
-              matchesFileSize:
-                headerSize + symbolTablesSize + indexTableSize === fileSize,
-            },
-          });
-
           return {
             headerSize: Math.max(0, headerSize),
             symbolTablesSize,
@@ -238,7 +225,7 @@ export function getHtmlForWebview(header, webview, context) {
         /* Custom styles */
         :root {
             --tab-active-color: var(--vscode-tab-activeBackground, #1e1e1e);
-            --tab-inactive-color: var(--vscode-tab-inactiveBackground, #2d2d2d);
+            --tab-inactive-color: var(--vscode-tab-inactiveBackground, var(--vscode-editor-background));
             --tab-border-color: var(--vscode-tab-border, #454545);
         }
         
@@ -1492,7 +1479,12 @@ export function getHtmlForWebview(header, webview, context) {
     </script>
     
     <script nonce="${nonce}">
-        /* Profiling histogram chart and table, shared with the visual-analysis panel - inlined */
+        /* The charts' colours, which follow the theme, shared with the visual-analysis panel - inlined */
+        ${chartColorsJs}
+    </script>
+    
+    <script nonce="${nonce}">
+        /* A profiled field's chart and table, shared with the visual-analysis panel - inlined */
         ${histogramViewJs}
     </script>
     
@@ -1560,22 +1552,6 @@ export function getHtmlForWebview(header, webview, context) {
         }
 
         /**
-         * A distribution's value in a table cell, as text, in italics for the rows with no
-         * value, apart from a value that reads the same (#250)
-         * @param {object} cell - Tabulator's cell
-         * @returns {Node} The cell's content
-         */
-        function distributionValue(cell) {
-            const text = document.createTextNode(String(cell.getValue() ?? ''));
-            if (!cell.getData().nullOrEmpty) {
-                return text;
-            }
-            const em = document.createElement('em');
-            em.appendChild(text);
-            return em;
-        }
-
-        /**
          * A date of the temporal analysis, as its wall clock: a date is held in its UTC
          * fields, whatever the time zone (#158)
          * @param {string|number|Date|null} date - The date
@@ -1594,7 +1570,8 @@ export function getHtmlForWebview(header, webview, context) {
         let dataGrid, schemaTable, metadataTable, lineageTable;
         // The notice about the file, and the Refresh button: none for a file that isn't followed
         let fileNotice = null;
-        let profilingCharts = [];
+        // Each profiled field's chart and table: see createFieldView() in histogramView.js
+        let profilingViews = [];
         let currentProfilingResults = null;
         
         // Initialize tables on load
@@ -1604,6 +1581,7 @@ export function getHtmlForWebview(header, webview, context) {
             setupFileNotice();
             setupMessageListener();
             initQvdStructureChart();
+            chartTheme.follow(colorStructureTable);
             // What was told before this page loaded: the file's state, and the page size
             vscode.postMessage({ command: 'fileState' });
         });
@@ -1868,33 +1846,16 @@ export function getHtmlForWebview(header, webview, context) {
             }
             
             try {
-                // Detect if we're in a light or dark theme by checking the computed background color
-                const bodyBg = getComputedStyle(document.body).backgroundColor;
-                const isLightTheme = bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && 
-                                     (bodyBg.includes('255, 255, 255') || bodyBg.includes('rgb(255') || 
-                                      parseInt(bodyBg.match(/\\d+/)?.[0] || '0') > 127);
-                
-                // Choose colors based on theme - much brighter for dark theme
-                const colors = isLightTheme ? {
-                    header: '#0E7490',        // Darker cyan for light theme
-                    symbolTables: '#7C3AED',  // Darker purple for light theme
-                    indexTable: '#DC2626'     // Darker red for light theme
-                } : {
-                    header: '#22D3EE',        // Very bright cyan for dark theme
-                    symbolTables: '#A78BFA',  // Very bright purple for dark theme
-                    indexTable: '#FB923C'     // Very bright orange for dark theme
-                };
-                
                 // Populate the table with structure data
                 const tableBody = document.getElementById('qvd-structure-table-body');
                 if (tableBody) {
-                    // A row of the table: a section, its colour, its size and its share
+                    // A row of the table: a section, its colour in the chart, by name, its size and its share
                     const row = (section, color, size, percent) =>
-                        html\`<tr><td class="section-name"><span class="color-indicator" style="background-color: \${color};"></span>\${section}</td><td class="size-value">\${formatBytes(size)}</td><td class="percent-value">\${percent}%</td></tr>\`;
+                        html\`<tr><td class="section-name"><span class="color-indicator" data-color="\${color}"></span>\${section}</td><td class="size-value">\${formatBytes(size)}</td><td class="percent-value">\${percent}%</td></tr>\`;
                     tableBody.innerHTML = html\`\${[
-                        row('Header', colors.header, headerSize, headerPercent),
-                        row('Symbol Tables', colors.symbolTables, symbolTablesSize, symbolPercent),
-                        row('Index Table', colors.indexTable, indexTableSize, indexPercent),
+                        row('Header', 'header', headerSize, headerPercent),
+                        row('Symbol Tables', 'symbolTables', symbolTablesSize, symbolPercent),
+                        row('Index Table', 'indexTable', indexTableSize, indexPercent),
                     ]}\`;
                 }
                 
@@ -1906,22 +1867,22 @@ export function getHtmlForWebview(header, webview, context) {
                             {
                                 label: 'Header',
                                 data: [headerSize],
-                                backgroundColor: colors.header,
-                                borderColor: colors.header,
+                                backgroundColor: chartTheme.color('header'),
+                                borderColor: chartTheme.color('header'),
                                 borderWidth: 1
                             },
                             {
                                 label: 'Symbol Tables',
                                 data: [symbolTablesSize],
-                                backgroundColor: colors.symbolTables,
-                                borderColor: colors.symbolTables,
+                                backgroundColor: chartTheme.color('symbolTables'),
+                                borderColor: chartTheme.color('symbolTables'),
                                 borderWidth: 1
                             },
                             {
                                 label: 'Index Table',
                                 data: [indexTableSize],
-                                backgroundColor: colors.indexTable,
-                                borderColor: colors.indexTable,
+                                backgroundColor: chartTheme.color('indexTable'),
+                                borderColor: chartTheme.color('indexTable'),
                                 borderWidth: 1
                             }
                         ]
@@ -1931,47 +1892,34 @@ export function getHtmlForWebview(header, webview, context) {
                         maintainAspectRatio: false,
                         responsive: true,
                         scales: {
-                            x: {
+                            x: chartTheme.axis({
                                 stacked: true,
                                 ticks: {
                                     callback: function(value) {
                                         return formatBytes(value);
-                                    },
-                                    color: '#CCCCCC'
-                                },
-                                grid: {
-                                    color: 'rgba(255, 255, 255, 0.1)'
-                                },
-                                border: {
-                                    color: 'rgba(255, 255, 255, 0.2)'
+                                    }
                                 }
-                            },
-                            y: {
+                            }),
+                            y: chartTheme.axis({
                                 stacked: true,
-                                ticks: {
-                                    color: '#CCCCCC'
-                                },
                                 grid: {
                                     display: false
-                                },
-                                border: {
-                                    color: 'rgba(255, 255, 255, 0.2)'
                                 }
-                            }
+                            })
                         },
                         plugins: {
                             legend: {
                                 display: true,
                                 position: 'bottom',
                                 labels: {
-                                    color: '#CCCCCC',
+                                    color: chartTheme.color('text'),
                                     padding: 15,
                                     font: {
                                         size: 12
                                     }
                                 }
                             },
-                            tooltip: {
+                            tooltip: chartTheme.tooltip({
                                 callbacks: {
                                     label: function(context) {
                                         const label = context.dataset.label || '';
@@ -1981,13 +1929,8 @@ export function getHtmlForWebview(header, webview, context) {
                                                        indexPercent;
                                         return label + ': ' + formatBytes(value) + ' (' + percent + '%)';
                                     }
-                                },
-                                backgroundColor: 'rgba(30, 30, 30, 0.95)',
-                                titleColor: '#FFFFFF',
-                                bodyColor: '#CCCCCC',
-                                borderColor: 'rgba(255, 255, 255, 0.3)',
-                                borderWidth: 1
-                            }
+                                }
+                            })
                         }
                     }
                 });
@@ -1996,6 +1939,13 @@ export function getHtmlForWebview(header, webview, context) {
             } catch (error) {
                 logger.error('Error initializing QVD structure chart:', error);
             }
+        }
+        
+        // The squares in the structure table: each in the colour of its part of the chart
+        function colorStructureTable(colors) {
+            document.querySelectorAll('.color-indicator').forEach(square => {
+                square.style.backgroundColor = colors[square.dataset.color];
+            });
         }
         
         function initializeTables() {
@@ -2258,18 +2208,22 @@ export function getHtmlForWebview(header, webview, context) {
         function clearProfiling() {
             // Clear results
             currentProfilingResults = null;
-            document.getElementById('profiling-results').innerHTML = '';
+            clearProfilingViews();
             document.getElementById('profiling-status').style.display = 'none';
             document.getElementById('export-qvs-btn').style.display = 'none';
-            
-            // Destroy existing charts
-            profilingCharts.forEach(chart => chart.destroy());
-            profilingCharts = [];
             
             // Clear field selection
             const checkboxes = document.querySelectorAll('input[name="field-checkbox"]');
             checkboxes.forEach(cb => cb.checked = false);
             fileNotice?.update();
+        }
+        
+        // Take the fields' cards off the page: first their charts and tables, which
+        // Chart.js and Tabulator keep until each is destroyed
+        function clearProfilingViews() {
+            profilingViews.forEach(view => view.destroy());
+            profilingViews = [];
+            document.getElementById('profiling-results').innerHTML = '';
         }
         
         function validateFieldSelection() {
@@ -2322,12 +2276,8 @@ export function getHtmlForWebview(header, webview, context) {
 
                 currentProfilingResults = results;
                 fileNotice?.update();
+                clearProfilingViews();
                 const resultsDiv = document.getElementById('profiling-results');
-                resultsDiv.innerHTML = '';
-                
-                // Destroy existing charts
-                profilingCharts.forEach(chart => chart.destroy());
-                profilingCharts = [];
                 
                 // Display results for each field
                 results.fields.forEach((fieldResult, index) => {
@@ -3248,130 +3198,23 @@ export function getHtmlForWebview(header, webview, context) {
                 
                 resultsDiv.appendChild(card);
                 
-                // Create chart - histogram for numeric fields, bar chart for categorical
-                const ctx = canvas.getContext('2d');
-                let chart;
-                let profilingTable = null;
+                // The chart and its table - histogram for numeric fields, bar chart for categorical
+                const view = createFieldView(canvas, \`#profiling-table-\${index}\`);
+                profilingViews.push(view);
                 
-                // Helper functions for creating different chart types
-                const createHistogramChart = () => {
-                    if (chart) {
-                        chart.destroy();
-                    }
-                    
+                const showHistogram = () => {
                     // Bins over every numeric value, from the profiler
-                    const histogram = fieldResult.statistics.histogram;
-                    if (!histogram) {
+                    if (!view.showHistogram(fieldResult.statistics.histogram)) {
                         logger.error('No numeric values found for histogram');
-                        return;
                     }
-
-                    // Shared with the visual-analysis panel: see histogramView.js
-                    chart = renderHistogramChart(ctx, histogram);
-                    
-                    // Update chart in tracking array
-                    const chartIndex = profilingCharts.findIndex(c => c.canvas === canvas);
-                    if (chartIndex !== -1) {
-                        profilingCharts[chartIndex] = chart;
-                    }
-                    
-                    if (profilingTable) {
-                        profilingTable.destroy();
-                    }
-                    
-                    profilingTable = renderHistogramTable(\`#profiling-table-\${index}\`, histogram);
                 };
                 
-                const createFrequencyChart = () => {
-                    if (chart) {
-                        chart.destroy();
-                    }
-                    
-                    const topN = Math.min(20, fieldResult.distributions.length);
-                    const chartData = fieldResult.distributions.slice(0, topN);
-                    
-                    chart = new Chart(ctx, {
-                        type: 'bar',
-                        data: {
-                            labels: chartData.map(d => d.value),
-                            datasets: [{
-                                label: 'Count',
-                                data: chartData.map(d => d.count),
-                                // The rows with no value are grey, apart from a value that reads the same (#250)
-                                backgroundColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 0.6)' : 'rgba(54, 162, 235, 0.6)'),
-                                borderColor: chartData.map(d => d.nullOrEmpty ? 'rgba(128, 128, 128, 1)' : 'rgba(54, 162, 235, 1)'),
-                                borderWidth: 1
-                            }]
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: true,
-                            plugins: {
-                                legend: {
-                                    display: false
-                                },
-                                title: {
-                                    display: true,
-                                    text: \`Top \${topN} Values by Frequency\`,
-                                    color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                                }
-                            },
-                            scales: {
-                                y: {
-                                    beginAtZero: true,
-                                    ticks: {
-                                        color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground')
-                                    },
-                                    grid: {
-                                        color: 'rgba(128, 128, 128, 0.2)'
-                                    }
-                                },
-                                x: {
-                                    ticks: {
-                                        color: getComputedStyle(document.body).getPropertyValue('--vscode-foreground'),
-                                        maxRotation: 45,
-                                        minRotation: 45
-                                    },
-                                    grid: {
-                                        color: 'rgba(128, 128, 128, 0.2)'
-                                    }
-                                }
-                            }
-                        }
-                    });
-                    
-                    // Update chart in tracking array
-                    const chartIndex = profilingCharts.findIndex(c => c.canvas === canvas);
-                    if (chartIndex !== -1) {
-                        profilingCharts[chartIndex] = chart;
-                    }
-                    
-                    // Update table with frequency data
-                    if (profilingTable) {
-                        profilingTable.destroy();
-                    }
-                    
-                    profilingTable = new Tabulator(\`#profiling-table-\${index}\`, {
-                        data: fieldResult.distributions,
-                        columns: [
-                            { title: 'Value', field: 'value', headerSort: true, widthGrow: 2,
-                              formatter: distributionValue },
-                            { title: 'Count', field: 'count', headerSort: true, widthGrow: 1 },
-                            { title: 'Percentage', field: 'percentage', headerSort: true, widthGrow: 1, 
-                              formatter: (cell) => cell.getValue() + '%' }
-                        ],
-                        layout: 'fitDataStretch',
-                        pagination: true,
-                        paginationSize: 50,
-                        paginationSizeSelector: [25, 50, 100],
-                        paginationCounter: 'rows'
-                    });
-                };
+                const showFrequency = () => view.showFrequency(fieldResult.distributions);
                 
                 if (fieldResult.isNumeric && fieldResult.statistics && fieldResult.statistics.isNumeric) {
                     // Create histogram by default
                     try {
-                        createHistogramChart();
+                        showHistogram();
                     } catch (err) {
                         logger.error(\`Error creating histogram for field \${index} (\${fieldResult.fieldName}):\`, err);
                     }
@@ -3382,7 +3225,7 @@ export function getHtmlForWebview(header, webview, context) {
                     
                     if (histogramBtn && frequencyBtn) {
                         histogramBtn.addEventListener('click', function() {
-                            createHistogramChart();
+                            showHistogram();
                             this.classList.add('active');
                             this.style.background = 'var(--vscode-button-background)';
                             this.style.color = 'var(--vscode-button-foreground)';
@@ -3392,7 +3235,7 @@ export function getHtmlForWebview(header, webview, context) {
                         });
                         
                         frequencyBtn.addEventListener('click', function() {
-                            createFrequencyChart();
+                            showFrequency();
                             this.classList.add('active');
                             this.style.background = 'var(--vscode-button-background)';
                             this.style.color = 'var(--vscode-button-foreground)';
@@ -3406,14 +3249,10 @@ export function getHtmlForWebview(header, webview, context) {
                 } else {
                     // Create frequency chart for categorical fields
                     try {
-                        createFrequencyChart();
+                        showFrequency();
                     } catch (err) {
                         logger.error(\`Error creating frequency chart for field \${index} (\${fieldResult.fieldName}):\`, err);
                     }
-                }
-                
-                if (chart) {
-                    profilingCharts.push(chart);
                 }
             });
             
