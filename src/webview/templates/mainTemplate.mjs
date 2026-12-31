@@ -190,21 +190,6 @@ export function getHtmlForWebview(header, webview, context) {
           // Field offsets are RELATIVE to start of symbol tables section, not absolute
           const headerSize = fileSize - symbolTablesSize - indexTableSize;
 
-          // Debug logging
-          console.log("QVD Structure Debug:", {
-            fileSize,
-            symbolTablesSize,
-            indexTableSize,
-            calculatedHeaderSize: headerSize,
-            indexTableOffset: metadata.offset,
-            firstFieldOffset: metadata.fields[0]?.offset,
-            verification: {
-              sum: headerSize + symbolTablesSize + indexTableSize,
-              matchesFileSize:
-                headerSize + symbolTablesSize + indexTableSize === fileSize,
-            },
-          });
-
           return {
             headerSize: Math.max(0, headerSize),
             symbolTablesSize,

@@ -97,4 +97,18 @@ suite("Charts Test Suite", () => {
       assert.deepStrictEqual([panel.charts().length, panel.liveTables().length], [1, 1]);
     }
   });
+
+  test("Making the page writes nothing about the file's structure to the log", () => {
+    // The extension host's console ignores a method that is just assigned
+    const log = Object.getOwnPropertyDescriptor(console, "log");
+    const lines = [];
+    Object.defineProperty(console, "log", { configurable: true, value: (...line) => lines.push(line) });
+    try {
+      console.log("heard");
+      editorPage(DARK);
+    } finally {
+      Object.defineProperty(console, "log", log);
+    }
+    assert.deepStrictEqual(lines, [["heard"]]);
+  });
 });
