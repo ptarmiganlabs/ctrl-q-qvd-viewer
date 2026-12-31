@@ -2,12 +2,13 @@
  * What a profiled field's values look like, as a chart with a table under it: a
  * histogram's bins, or the most frequent values. The QVD editor's Profiling tab shows
  * one for each field, and the visual-analysis panel shows one. Both webviews inline
- * this file, after Chart.js and Tabulator: it is copied into dist/webview when the
- * extension is built, see copyWebviewLibsPlugin in esbuild.js.
+ * this file, after Chart.js, Tabulator and chartColors.js: it is copied into
+ * dist/webview when the extension is built, see copyWebviewLibsPlugin in esbuild.js.
  * The bins come from the profiler: see calculateHistogram in src/qvdStatistics.mjs.
  */
 
 /* exported createFieldView */
+/* global chartTheme */
 
 /**
  * Draw a histogram as a bar chart
@@ -16,11 +17,6 @@
  * @returns {Chart} The chart
  */
 function renderHistogramChart(ctx, histogram) {
-  const foreground = getComputedStyle(document.body).getPropertyValue(
-    "--vscode-foreground"
-  );
-  const gridColor = "rgba(128, 128, 128, 0.2)";
-
   return new Chart(ctx, {
     type: "bar",
     data: {
@@ -29,8 +25,8 @@ function renderHistogramChart(ctx, histogram) {
         {
           label: "Frequency",
           data: histogram.counts,
-          backgroundColor: "rgba(75, 192, 192, 0.6)",
-          borderColor: "rgba(75, 192, 192, 1)",
+          backgroundColor: chartTheme.color("histogram"),
+          borderColor: chartTheme.color("histogram"),
           borderWidth: 1,
         },
       ],
@@ -45,39 +41,19 @@ function renderHistogramChart(ctx, histogram) {
         title: {
           display: true,
           text: "Histogram: Value Distribution",
-          color: foreground,
+          color: chartTheme.color("text"),
         },
+        tooltip: chartTheme.tooltip(),
       },
       scales: {
-        y: {
+        y: chartTheme.axis({
           beginAtZero: true,
-          ticks: {
-            color: foreground,
-          },
-          grid: {
-            color: gridColor,
-          },
-          title: {
-            display: true,
-            text: "Frequency",
-            color: foreground,
-          },
-        },
-        x: {
-          ticks: {
-            color: foreground,
-            maxRotation: 45,
-            minRotation: 45,
-          },
-          grid: {
-            color: gridColor,
-          },
-          title: {
-            display: true,
-            text: "Value Range",
-            color: foreground,
-          },
-        },
+          title: { display: true, text: "Frequency" },
+        }),
+        x: chartTheme.axis({
+          ticks: { maxRotation: 45, minRotation: 45 },
+          title: { display: true, text: "Value Range" },
+        }),
       },
     },
   });
@@ -121,8 +97,8 @@ function renderHistogramTable(selector, histogram) {
  */
 function renderFrequencyChart(ctx, distributions) {
   const shown = distributions.slice(0, 20);
-  const foreground = getComputedStyle(document.body).getPropertyValue("--vscode-foreground");
-  const gridColor = "rgba(128, 128, 128, 0.2)";
+  // The rows with no value are grey, apart from a value that reads the same (#250)
+  const barColor = shown.map((d) => chartTheme.color(d.nullOrEmpty ? "noValue" : "frequency"));
 
   return new Chart(ctx, {
     type: "bar",
@@ -132,9 +108,8 @@ function renderFrequencyChart(ctx, distributions) {
         {
           label: "Count",
           data: shown.map((d) => d.count),
-          // The rows with no value are grey, apart from a value that reads the same (#250)
-          backgroundColor: shown.map((d) => (d.nullOrEmpty ? "rgba(128, 128, 128, 0.6)" : "rgba(54, 162, 235, 0.6)")),
-          borderColor: shown.map((d) => (d.nullOrEmpty ? "rgba(128, 128, 128, 1)" : "rgba(54, 162, 235, 1)")),
+          backgroundColor: (bar) => barColor[bar.dataIndex]?.(),
+          borderColor: (bar) => barColor[bar.dataIndex]?.(),
           borderWidth: 1,
         },
       ],
@@ -149,12 +124,13 @@ function renderFrequencyChart(ctx, distributions) {
         title: {
           display: true,
           text: `Top ${shown.length} Values by Frequency`,
-          color: foreground,
+          color: chartTheme.color("text"),
         },
+        tooltip: chartTheme.tooltip(),
       },
       scales: {
-        y: { beginAtZero: true, ticks: { color: foreground }, grid: { color: gridColor } },
-        x: { ticks: { color: foreground, maxRotation: 45, minRotation: 45 }, grid: { color: gridColor } },
+        y: chartTheme.axis({ beginAtZero: true }),
+        x: chartTheme.axis({ ticks: { maxRotation: 45, minRotation: 45 } }),
       },
     },
   });

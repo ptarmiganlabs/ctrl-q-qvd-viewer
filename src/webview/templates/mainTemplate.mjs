@@ -4,6 +4,7 @@ import {
   getTabulatorJs,
   getTabulatorCss,
   getChartJs,
+  getChartColorsJs,
   getHistogramViewJs,
   getHtmlJs,
   getDataGridJs,
@@ -64,6 +65,7 @@ export function getHtmlForWebview(header, webview, context) {
   const tabulatorJs = getTabulatorJs(context.extensionPath);
   const tabulatorCss = getTabulatorCss(context.extensionPath);
   const chartJs = getChartJs(context.extensionPath);
+  const chartColorsJs = getChartColorsJs(context.extensionPath);
   const histogramViewJs = getHistogramViewJs(context.extensionPath);
   const htmlJs = getHtmlJs(context.extensionPath);
   const dataGridJs = getDataGridJs(context.extensionPath);
@@ -1477,6 +1479,11 @@ export function getHtmlForWebview(header, webview, context) {
     </script>
     
     <script nonce="${nonce}">
+        /* The charts' colours, which follow the theme, shared with the visual-analysis panel - inlined */
+        ${chartColorsJs}
+    </script>
+    
+    <script nonce="${nonce}">
         /* A profiled field's chart and table, shared with the visual-analysis panel - inlined */
         ${histogramViewJs}
     </script>
@@ -1574,6 +1581,7 @@ export function getHtmlForWebview(header, webview, context) {
             setupFileNotice();
             setupMessageListener();
             initQvdStructureChart();
+            chartTheme.follow(colorStructureTable);
             // What was told before this page loaded: the file's state, and the page size
             vscode.postMessage({ command: 'fileState' });
         });
@@ -1838,33 +1846,16 @@ export function getHtmlForWebview(header, webview, context) {
             }
             
             try {
-                // Detect if we're in a light or dark theme by checking the computed background color
-                const bodyBg = getComputedStyle(document.body).backgroundColor;
-                const isLightTheme = bodyBg && bodyBg !== 'rgba(0, 0, 0, 0)' && 
-                                     (bodyBg.includes('255, 255, 255') || bodyBg.includes('rgb(255') || 
-                                      parseInt(bodyBg.match(/\\d+/)?.[0] || '0') > 127);
-                
-                // Choose colors based on theme - much brighter for dark theme
-                const colors = isLightTheme ? {
-                    header: '#0E7490',        // Darker cyan for light theme
-                    symbolTables: '#7C3AED',  // Darker purple for light theme
-                    indexTable: '#DC2626'     // Darker red for light theme
-                } : {
-                    header: '#22D3EE',        // Very bright cyan for dark theme
-                    symbolTables: '#A78BFA',  // Very bright purple for dark theme
-                    indexTable: '#FB923C'     // Very bright orange for dark theme
-                };
-                
                 // Populate the table with structure data
                 const tableBody = document.getElementById('qvd-structure-table-body');
                 if (tableBody) {
-                    // A row of the table: a section, its colour, its size and its share
+                    // A row of the table: a section, its colour in the chart, by name, its size and its share
                     const row = (section, color, size, percent) =>
-                        html\`<tr><td class="section-name"><span class="color-indicator" style="background-color: \${color};"></span>\${section}</td><td class="size-value">\${formatBytes(size)}</td><td class="percent-value">\${percent}%</td></tr>\`;
+                        html\`<tr><td class="section-name"><span class="color-indicator" data-color="\${color}"></span>\${section}</td><td class="size-value">\${formatBytes(size)}</td><td class="percent-value">\${percent}%</td></tr>\`;
                     tableBody.innerHTML = html\`\${[
-                        row('Header', colors.header, headerSize, headerPercent),
-                        row('Symbol Tables', colors.symbolTables, symbolTablesSize, symbolPercent),
-                        row('Index Table', colors.indexTable, indexTableSize, indexPercent),
+                        row('Header', 'header', headerSize, headerPercent),
+                        row('Symbol Tables', 'symbolTables', symbolTablesSize, symbolPercent),
+                        row('Index Table', 'indexTable', indexTableSize, indexPercent),
                     ]}\`;
                 }
                 
@@ -1876,22 +1867,22 @@ export function getHtmlForWebview(header, webview, context) {
                             {
                                 label: 'Header',
                                 data: [headerSize],
-                                backgroundColor: colors.header,
-                                borderColor: colors.header,
+                                backgroundColor: chartTheme.color('header'),
+                                borderColor: chartTheme.color('header'),
                                 borderWidth: 1
                             },
                             {
                                 label: 'Symbol Tables',
                                 data: [symbolTablesSize],
-                                backgroundColor: colors.symbolTables,
-                                borderColor: colors.symbolTables,
+                                backgroundColor: chartTheme.color('symbolTables'),
+                                borderColor: chartTheme.color('symbolTables'),
                                 borderWidth: 1
                             },
                             {
                                 label: 'Index Table',
                                 data: [indexTableSize],
-                                backgroundColor: colors.indexTable,
-                                borderColor: colors.indexTable,
+                                backgroundColor: chartTheme.color('indexTable'),
+                                borderColor: chartTheme.color('indexTable'),
                                 borderWidth: 1
                             }
                         ]
@@ -1901,47 +1892,34 @@ export function getHtmlForWebview(header, webview, context) {
                         maintainAspectRatio: false,
                         responsive: true,
                         scales: {
-                            x: {
+                            x: chartTheme.axis({
                                 stacked: true,
                                 ticks: {
                                     callback: function(value) {
                                         return formatBytes(value);
-                                    },
-                                    color: '#CCCCCC'
-                                },
-                                grid: {
-                                    color: 'rgba(255, 255, 255, 0.1)'
-                                },
-                                border: {
-                                    color: 'rgba(255, 255, 255, 0.2)'
+                                    }
                                 }
-                            },
-                            y: {
+                            }),
+                            y: chartTheme.axis({
                                 stacked: true,
-                                ticks: {
-                                    color: '#CCCCCC'
-                                },
                                 grid: {
                                     display: false
-                                },
-                                border: {
-                                    color: 'rgba(255, 255, 255, 0.2)'
                                 }
-                            }
+                            })
                         },
                         plugins: {
                             legend: {
                                 display: true,
                                 position: 'bottom',
                                 labels: {
-                                    color: '#CCCCCC',
+                                    color: chartTheme.color('text'),
                                     padding: 15,
                                     font: {
                                         size: 12
                                     }
                                 }
                             },
-                            tooltip: {
+                            tooltip: chartTheme.tooltip({
                                 callbacks: {
                                     label: function(context) {
                                         const label = context.dataset.label || '';
@@ -1951,13 +1929,8 @@ export function getHtmlForWebview(header, webview, context) {
                                                        indexPercent;
                                         return label + ': ' + formatBytes(value) + ' (' + percent + '%)';
                                     }
-                                },
-                                backgroundColor: 'rgba(30, 30, 30, 0.95)',
-                                titleColor: '#FFFFFF',
-                                bodyColor: '#CCCCCC',
-                                borderColor: 'rgba(255, 255, 255, 0.3)',
-                                borderWidth: 1
-                            }
+                                }
+                            })
                         }
                     }
                 });
@@ -1966,6 +1939,13 @@ export function getHtmlForWebview(header, webview, context) {
             } catch (error) {
                 logger.error('Error initializing QVD structure chart:', error);
             }
+        }
+        
+        // The squares in the structure table: each in the colour of its part of the chart
+        function colorStructureTable(colors) {
+            document.querySelectorAll('.color-indicator').forEach(square => {
+                square.style.backgroundColor = colors[square.dataset.color];
+            });
         }
         
         function initializeTables() {

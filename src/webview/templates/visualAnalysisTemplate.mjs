@@ -3,6 +3,7 @@ import {
   getTabulatorJs,
   getTabulatorCss,
   getChartJs,
+  getChartColorsJs,
   getHistogramViewJs,
 } from "../assetLoader.mjs";
 import { escapeHtml, html, scriptJson } from "./escaping.mjs";
@@ -22,6 +23,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
   const tabulatorJs = getTabulatorJs(extensionPath);
   const tabulatorCss = getTabulatorCss(extensionPath);
   const chartJs = getChartJs(extensionPath);
+  const chartColorsJs = getChartColorsJs(extensionPath);
   const histogramViewJs = getHistogramViewJs(extensionPath);
 
   // The page's body is an html`...` literal, so every value in it is escaped, and
@@ -1536,6 +1538,11 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
     </script>
     
     <script nonce="${nonce}">
+        /* The charts' colours, which follow the theme, shared with the QVD editor */
+        ${chartColorsJs}
+    </script>
+    
+    <script nonce="${nonce}">
         /* A profiled field's chart and table, shared with the QVD editor */
         ${histogramViewJs}
     </script>
@@ -1545,6 +1552,7 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
         
         // The field's chart and table: see histogramView.js
         const view = createFieldView(document.getElementById('profiling-chart'), '#profiling-table');
+        chartTheme.follow();
         
         // Bins over every numeric value, from the profiler
         const showHistogram = () => view.showHistogram(fieldResult.statistics.histogram);

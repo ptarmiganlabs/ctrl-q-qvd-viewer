@@ -383,8 +383,9 @@ suite("Page Escaping Test Suite", () => {
   test("A QVD's header can't end the editor page's scripts, or add to its markup", async () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
-    // Tabulator, Chart.js, a field's view, the Data tab's grid, the file's notice and the page's own
-    assertScriptsWhole(html, 6);
+    // Tabulator, Chart.js, the charts' colours, a field's view, the Data tab's grid, the file's
+    // notice and the page's own
+    assertScriptsWhole(html, 7);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // The field list to profile names the field, as text
@@ -611,8 +612,8 @@ suite("Page Escaping Test Suite", () => {
     const [fieldResult] = profileFields(rows, [FIELD]).fields;
     const html = getVisualAnalysisHtml(root, fieldResult, "<b>crafted</b>");
 
-    // Tabulator, Chart.js, a field's view and the page's own
-    assertScriptsWhole(html, 4);
+    // Tabulator, Chart.js, the charts' colours, a field's view and the page's own
+    assertScriptsWhole(html, 5);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     assert.ok(!html.includes("<b>crafted</b>"));
@@ -789,7 +790,7 @@ suite("Page Escaping Test Suite", () => {
       searches: { schema: "</script><b>", metadata: "", lineage: "" },
     };
     const { html } = await openPage(crafted, { follower, keep });
-    assertScriptsWhole(html, 6);
+    assertScriptsWhole(html, 7);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // Its tab is the one shown first, and no other

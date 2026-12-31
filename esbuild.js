@@ -59,6 +59,7 @@ const copyWebviewLibsPlugin = {
           path.dirname(require.resolve("chart.js")),
           "chart.umd.js"
         ),
+        "chartColors.js": path.join(__dirname, "src", "webview", "client", "chartColors.js"),
         "histogramView.js": path.join(
           __dirname,
           "src",
