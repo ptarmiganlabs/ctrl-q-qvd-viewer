@@ -382,7 +382,7 @@ suite("Page Escaping Test Suite", () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
     // Tabulator, Chart.js, the charts' colours, a field's view, the Data tab's grid, the file's
-    // notice, the html tag, the page's data and its own script
+    // notice, the html tag, the page's data and editorPage.js
     assertScriptsWhole(html, 9);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
