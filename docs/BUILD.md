@@ -85,7 +85,7 @@ ctrl-q-qvd-viewer/
 │       ├── messageHandler.mjs   # Answers what the page asks for
 │       ├── pageServer.mjs       # Answers its requests for rows
 │       ├── templates/           # The pages' HTML
-│       └── client/              # Scripts the pages inline, such as dataGrid.js
+│       └── client/              # Scripts and styles the pages inline, such as dataGrid.js
 ├── esbuild.js                   # Bundles src/ into dist/
 ├── package.json                 # Extension manifest and dependencies
 ├── test/                        # Automated tests, *.test.js

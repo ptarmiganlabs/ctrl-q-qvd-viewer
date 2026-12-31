@@ -37,7 +37,7 @@ This is a Visual Studio Code extension for viewing Qlik Sense and QlikView QVD f
 │   ├── temporal/              # Date analysis for profiling
 │   └── webview/               # Message handling and the pages
 │       ├── templates/         # The pages' HTML
-│       └── client/            # Scripts the pages inline (`.js`, run in the browser)
+│       └── client/            # Scripts and styles the pages inline (`.js`, run in the browser, and `.css`)
 ├── esbuild.js                 # Bundles src/ into dist/
 ├── test/                      # Tests, *.test.js
 ├── test-data/                 # Sample QVD files for testing
