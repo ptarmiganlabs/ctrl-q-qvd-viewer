@@ -74,10 +74,11 @@ function editorHtml() {
 /**
  * The QVD editor's page, loaded in a theme
  * @param {Object<string, string>} theme - The theme's variables
+ * @param {string} [kind] - The theme's kind, as VS Code tells it
  * @returns {object} The page, as fakePage() makes it, with the squares of its structure table
  */
-function editorPage(theme) {
-  const page = fakePage(theme);
+function editorPage(theme, kind) {
+  const page = fakePage(theme, kind);
   page.squares = ["header", "symbolTables", "indexTable"].map((color) => ({ dataset: { color }, style: {} }));
   page.queries.set(".color-indicator", page.squares);
   page.load(editorHtml());
@@ -280,6 +281,28 @@ suite("Charts Test Suite", () => {
     const bare = editorPage({});
     showResults(bare);
     bare.charts().forEach((chart, i) => assertReadable(chart, "#ffffff", `no variables, chart ${i}`));
+  });
+
+  test("Charts on an editor background that is seen through can be read on what is behind it: dark in a dark theme, light in a light one", () => {
+    const dark = themes["Default High Contrast"];
+    const light = themes["Default High Contrast Light"];
+    const unreadable = { "editorHoverWidget-background": "#777777", "editorHoverWidget-foreground": "#777777" };
+    for (const [theme, kind, background, seen] of [
+      [DARK, "vscode-dark", "rgba(0, 0, 0, 0)", "#1f1f1f"],
+      [LIGHT, "vscode-light", "rgba(0, 0, 0, 0)", "#ffffff"],
+      [dark, "vscode-high-contrast", "rgba(0, 0, 0, 0)", "#000000"],
+      [light, "vscode-high-contrast-light", "rgba(0, 0, 0, 0)", "#ffffff"],
+      // Black, but hardly there, and white likewise
+      [LIGHT, "vscode-light", "rgba(0, 0, 0, 0.1)", "#e6e6e6"],
+      [DARK, "vscode-dark", "rgba(255, 255, 255, 0.1)", "#1a1a1a"],
+      // The tooltip is then on the editor's background, and nothing shows through it either
+      [{ ...DARK, ...unreadable }, "vscode-dark", "rgba(30, 30, 30, 0.5)", "#0f0f0f"],
+      [{ ...LIGHT, ...unreadable }, "vscode-light", "rgba(255, 255, 255, 0.5)", "#ffffff"],
+    ]) {
+      const page = editorPage({ ...theme, "editor-background": background }, kind);
+      showResults(page);
+      page.charts().forEach((chart, i) => assertReadable(chart, seen, `${background} in ${kind}, chart ${i}`));
+    }
   });
 
   test("On a background that no bar stands out from, each bar has the colour that does so best", () => {

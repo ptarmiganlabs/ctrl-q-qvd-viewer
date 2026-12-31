@@ -128,8 +128,11 @@ const chartTheme = (() => {
       return color.valid && color.rgb.a > 0 ? color : null;
     };
 
-    // Both pages show their charts on the editor's background
-    const background = ofTheme("editor-background") || parse("#ffffff");
+    // Both pages show their charts on the editor's background. Some have it transparent, for
+    // a window that is seen through: what is behind it is then as dark or light as the theme.
+    const isDark = ["vscode-dark", "vscode-high-contrast"].includes(document.body.dataset.vscodeThemeKind);
+    const behind = parse(isDark ? "#000000" : "#ffffff");
+    const background = over(ofTheme("editor-background") || behind, behind);
     const text = standingOut(TEXT_CONTRAST, background, [
       ofTheme("charts-foreground"),
       ofTheme("foreground"),

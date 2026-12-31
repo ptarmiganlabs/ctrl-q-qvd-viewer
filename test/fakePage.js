@@ -64,9 +64,10 @@ function recordingContext(canvas) {
  * tables they build, what they draw and what they post to the extension.
  * @param {Object<string, string>} [theme] - The variables VS Code sets for its theme, less
  *   their --vscode-, such as those of test/themes.js
+ * @param {string} [kind] - The theme's kind, as VS Code tells it: vscode-dark, for one
  * @returns {object} The page
  */
-function fakePage(theme = {}) {
+function fakePage(theme = {}, kind = undefined) {
   const page = {
     written: [],
     untagged: [],
@@ -151,6 +152,7 @@ function fakePage(theme = {}) {
     querySelectorAll: (selector) => page.queries.get(selector) ?? [],
     addEventListener() {},
   };
+  document.body.dataset.vscodeThemeKind = kind;
   const context = vm.createContext({
     document,
     Tabulator: class {
