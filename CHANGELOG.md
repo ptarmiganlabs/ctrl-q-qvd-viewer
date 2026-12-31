@@ -4,6 +4,52 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.7.0](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.8...v1.7.0) (2026-12-31)
+
+
+### Features
+
+* **editor:** say when a QVD opened from HEAD, a branch or the index has changed, and refresh it ([86ab827](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/86ab82789475273a7dd1f4b0d7793579743a05e9)), refs [#192](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/192)
+* **editor:** say when an open QVD changes on disk, and refresh it with your place kept ([f7e4b5c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/f7e4b5caf9664f8a81f5f7002103fe007001bace))
+* **editor:** work in a folder that isn't trusted yet, without its setting for formulas in CSV exports ([6c53942](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/6c53942dab4ffb7e040585829bf82923dfb1a671)), refs [#193](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/193)
+
+
+### Bug Fixes
+
+* **deps:** bump hyparquet-writer from 0.18.10 to 0.18.12 ([ef844ae](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/ef844aec6e50d22641bef977499b8089da05d942))
+* **deps:** bump js-yaml from 5.5.0 to 5.6.1 ([1062175](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/1062175b3caa460514d7b73b2e21449549deeb0b))
+* **deps:** bump papaparse from 5.7.1 to 5.7.2 ([d2f7247](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/d2f7247793491787d0429c0205918aacd28df31f))
+* **deps:** bump qvdjs from 4.2.3 to 4.3.0 ([22968c9](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/22968c9d02d179e22a2636fbc228dc19d2041889))
+* **editor:** show names in notifications as plain text, never as links ([4b6cec1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/4b6cec1d3a75c419cfd989a2dd482c86d8e428e7)), refs [#193](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/193)
+* **editor:** show the version of a QVD that was opened, not the file on disk ([c8ba07a](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/c8ba07a5d65beb3b7b0cd424839da973dda886de)), refs [#192](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/192)
+* **export:** end an export once its file is written, not once its message is closed ([851843c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/851843c486ebcc06ae2d86e50323cf5307fc18a5))
+* **export:** suggest a folder on disk for an export when the open folder is on a server ([ca977de](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/ca977de1e61d2b14cc33909467a047cb30edc7c7)), refs [#193](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/193)
+* **profiling:** free the charts and tables of earlier runs, which took more memory for each run ([070295a](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/070295af7f702c2664cc4b164e1b5aaa04207f65))
+* **profiling:** say in the help that only the selected fields are read ([abdd642](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/abdd642010a5e92ab6ba0910b496f525948c54db))
+* **viewer:** keep the charts readable when the editor's background is transparent ([5e3d07f](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/5e3d07f9bd7fd5bbb4496cd85d2f5b8d165534b6))
+* **viewer:** make the charts readable in every theme, and have them follow when the theme changes ([c9359ac](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/c9359ac7f238ea36fba288ce6439e65da3ccc290))
+* **viewer:** make the names of the tabs readable in the light high-contrast theme ([0677155](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/06771553f12c08ecd3015afa442b7c3a1e0b3ef5))
+* **viewer:** stop writing each file's structure to the developer console when it is opened ([b70a73c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/b70a73ccde239c8acb41188e46b2d2303cbfa5ac))
+
+
+### Documentation
+
+* describe the project's layout and build as they are now ([4db6bfe](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/4db6bfeb360abea1dffbd9ff550284f8c6a62fcd))
+
+
+### Miscellaneous
+
+* **deps-dev:** bump hyparquet from 1.35.2 to 1.35.3 ([057927b](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/057927b8d32308c2199e3883a61e4b25eeae97ae))
+
+
+### Tests
+
+* **editor:** run the tests of older versions on Windows with short folder names and a Git repository ([d3c7618](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/d3c7618ae2b5371f2d92ac66664822cc95c41a97)), refs [#192](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/192)
+* **editor:** wait for the page of a version that Git takes a while to give ([3305964](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/3305964eda6f1b8cf6f5143dc7655cd03e76b3c8))
+* **editor:** wait for the page of any file that isn't on disk ([88d91a5](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/88d91a52b93529ac723495de3e380cfeca8bd7af)), refs [#192](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/192)
+* wait by time for an export's progress to show ([f794591](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/f79459124d9d50d46064ab6fc31b8d7c2f55bbe6))
+* **webview:** run the real Chart.js in the page tests, and keep what it draws ([96494ff](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/96494ff11d4519e76931d9bd434389f42b1ecaef))
+
 ## [1.6.8](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.7...v1.6.8) (2026-12-28)
 
 
