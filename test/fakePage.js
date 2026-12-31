@@ -213,11 +213,14 @@ function fakePage(theme = {}, kind = undefined) {
     addEventListener: (type, listener) => (page.listeners[type] ??= []).push(listener),
   });
   context.window = context;
-  // Each script the page runs after Tabulator's, which is its first
-  page.load = (html) => {
-    for (const { code } of scriptsOf(html).slice(1)) {
+  // Each script the page runs after Tabulator's, which is its first. A test can look at the
+  // page after each of them: ran is given how many are left
+  page.load = (html, ran = () => {}) => {
+    const scripts = scriptsOf(html).slice(1);
+    scripts.forEach(({ code }, index) => {
       vm.runInContext(code, context);
-    }
+      ran(scripts.length - 1 - index);
+    });
   };
   page.dispatch = (type, event = {}) => (page.listeners[type] ?? []).forEach((listener) => listener(event));
   // An element by its id, as the page's script gets it

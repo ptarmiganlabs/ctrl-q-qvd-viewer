@@ -381,9 +381,9 @@ suite("Page Escaping Test Suite", () => {
   test("A QVD's header can't end the editor page's scripts, or add to its markup", async () => {
     const { html } = await openPage(crafted);
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
-    // Tabulator, Chart.js, the charts' colours, a field's view, the Data tab's grid, the file's
-    // notice, the html tag, the page's data, the file's structure, the other tabs'
-    // tables, the Profiling tab and editorPage.js
+    // Tabulator, Chart.js, the charts' colours, a field's view, the html tag, the Data tab's
+    // grid, the file's notice, the page's data, the file's structure, the other tabs' tables,
+    // the Profiling tab and editorPage.js
     assertScriptsWhole(html, 12);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
