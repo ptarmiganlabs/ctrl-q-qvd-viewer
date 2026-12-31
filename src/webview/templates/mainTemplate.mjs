@@ -421,7 +421,7 @@ export function getHtmlForWebview(header, webview, context) {
         const pageData = ${scriptJson(pageData)};
     </script>
     
-    ${inlineScripts(context.extensionPath, nonce, ["structureChart.js", "fileTables.js", "shownDate.js", "profilingTab.js", "editorPage.js"])}
+    ${inlineScripts(context.extensionPath, nonce, ["structureChart.js", "fileTables.js", "shownDate.js", "profilingCards.js", "profilingTab.js", "editorPage.js"])}
 </body>
 </html>`;
 }

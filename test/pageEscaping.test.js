@@ -384,8 +384,8 @@ suite("Page Escaping Test Suite", () => {
     assert.ok(html.includes("Ctrl-Q QVD File Viewer"), "the file opens in the viewer");
     // Tabulator, Chart.js, the charts' colours, a field's view, the html tag, the Data tab's
     // grid, the file's notice, the page's data, the file's structure, the other tabs' tables,
-    // how a date is written, the Profiling tab and editorPage.js
-    assertScriptsWhole(html, 13);
+    // how a date is written, a field's cards, the Profiling tab and editorPage.js
+    assertScriptsWhole(html, 14);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // The field list to profile names the field, as text
@@ -807,7 +807,7 @@ suite("Page Escaping Test Suite", () => {
       searches: { schema: "</script><b>", metadata: "", lineage: "" },
     };
     const { html } = await openPage(crafted, { follower, keep });
-    assertScriptsWhole(html, 13);
+    assertScriptsWhole(html, 14);
     assertNoMarkupFrom(html);
     assertStrictCsp(html);
     // Its tab is the one shown first, and no other

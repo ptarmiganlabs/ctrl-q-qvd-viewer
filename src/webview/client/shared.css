@@ -152,6 +152,7 @@
     color: var(--vscode-foreground);
 }
 
+.statistics-card,
 .quality-card {
     background-color: var(--vscode-textBlockQuote-background);
     border: 1px solid var(--vscode-panel-border);
@@ -352,4 +353,17 @@
 .quality-issue-item.warning {
     background-color: rgba(245, 158, 11, 0.1);
     border-left: 3px solid #f59e0b;
+}
+
+.quality-duplicates-list {
+    max-height: 200px;
+    overflow-y: auto;
+}
+
+.quality-duplicate-item {
+    display: flex;
+    justify-content: space-between;
+    padding: 4px 8px;
+    font-size: 0.85em;
+    border-bottom: 1px solid var(--vscode-panel-border);
 }

@@ -650,15 +650,8 @@ h1 {
 }
 
 .stats-container,
+.statistics-card,
 .quality-card {
-    margin-bottom: 15px;
-}
-
-.statistics-card {
-    background-color: var(--vscode-textBlockQuote-background);
-    border: 1px solid var(--vscode-panel-border);
-    border-radius: 4px;
-    padding: 15px;
     margin-bottom: 15px;
 }
 
@@ -690,16 +683,6 @@ h1 {
 
 .quality-duplicates-list {
     margin-top: 8px;
-    max-height: 200px;
-    overflow-y: auto;
-}
-
-.quality-duplicate-item {
-    display: flex;
-    justify-content: space-between;
-    padding: 4px 8px;
-    font-size: 0.85em;
-    border-bottom: 1px solid var(--vscode-panel-border);
 }
 
 .quality-duplicate-item:last-child {
