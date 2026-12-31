@@ -225,7 +225,7 @@ export function getHtmlForWebview(header, webview, context) {
         /* Custom styles */
         :root {
             --tab-active-color: var(--vscode-tab-activeBackground, #1e1e1e);
-            --tab-inactive-color: var(--vscode-tab-inactiveBackground, #2d2d2d);
+            --tab-inactive-color: var(--vscode-tab-inactiveBackground, var(--vscode-editor-background));
             --tab-border-color: var(--vscode-tab-border, #454545);
         }
         

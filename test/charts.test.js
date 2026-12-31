@@ -62,18 +62,25 @@ function standsOut(color, behind) {
 }
 
 /**
+ * The QVD editor's page, as HTML
+ * @returns {string} The page
+ */
+function editorHtml() {
+  const metadata = { fields: [{ name: "Amount", length: 600 }, { name: "Name", length: 200 }], offset: 0, length: 150, lineage: [] };
+  const context = { extensionPath: root, extensionUri: vscode.Uri.file(root) };
+  return getHtmlForWebview({ metadata, columns: ["Amount", "Name"], totalRows: 60, fileSize: 1000 }, recordingWebview(), context);
+}
+
+/**
  * The QVD editor's page, loaded in a theme
  * @param {Object<string, string>} theme - The theme's variables
  * @returns {object} The page, as fakePage() makes it, with the squares of its structure table
  */
 function editorPage(theme) {
-  const metadata = { fields: [{ name: "Amount", length: 600 }, { name: "Name", length: 200 }], offset: 0, length: 150, lineage: [] };
-  const context = { extensionPath: root, extensionUri: vscode.Uri.file(root) };
-  const html = getHtmlForWebview({ metadata, columns: ["Amount", "Name"], totalRows: 60, fileSize: 1000 }, recordingWebview(), context);
   const page = fakePage(theme);
   page.squares = ["header", "symbolTables", "indexTable"].map((color) => ({ dataset: { color }, style: {} }));
   page.queries.set(".color-indicator", page.squares);
-  page.load(html);
+  page.load(editorHtml());
   page.dispatch("DOMContentLoaded");
   return page;
 }
@@ -307,6 +314,21 @@ suite("Charts Test Suite", () => {
           assert.ok(blueish - red > 60, `${color} is a blue, where the theme's is ${blue}`);
         }
       });
+    }
+  });
+
+  test("The names of the page's tabs can be read in a high-contrast theme, which has no colour for a tab that isn't active", () => {
+    const html = editorHtml();
+    // A colour of the page's CSS, as the browser works it out: a variable of the theme's, or what follows it
+    const inTheme = (theme, value) => {
+      const [, name, otherwise] = /^var\(--vscode-([\w-]+)(?:,\s*(.+))?\)$/.exec(value) ?? [];
+      return name ? theme[name] ?? inTheme(theme, otherwise) : value;
+    };
+    const [, inactive] = /--tab-inactive-color: (.+);/.exec(html);
+    for (const name of ["Default High Contrast", "Default High Contrast Light"]) {
+      const theme = themes[name];
+      const background = inTheme(theme, inactive);
+      assert.ok(standsOut(theme.foreground, background) >= 7, `${name}: ${theme.foreground} on ${background}`);
     }
   });
 
