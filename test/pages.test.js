@@ -3,6 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const vscode = require("vscode");
+const { pageDataOf } = require("./fakePage");
 const { recordingWebview } = require("./fakes");
 
 // The ESM modules, imported in suiteSetup
@@ -586,9 +587,10 @@ suite("Page Test Suite", () => {
     await provider.updateWebview(inventoryParts, webview);
 
     assert.ok(webview.html.includes("Ctrl-Q QVD File Viewer"));
-    assert.ok(webview.html.includes("const totalRowsInFile = 580251;"));
-    assert.ok(webview.html.includes("const pageSize = 100;"));
-    assert.ok(webview.html.includes('const availableFields = ["inventory_id","part_num","color_id","quantity","is_spare"];'));
+    const pageData = pageDataOf(webview.html);
+    assert.strictEqual(pageData.totalRows, 580251);
+    assert.strictEqual(pageData.pageSize, 100);
+    assert.deepStrictEqual(pageData.fields, ["inventory_id", "part_num", "color_id", "quantity", "is_spare"]);
     // The grid asks for its rows; nothing is sent until it does
     assert.deepStrictEqual(messages, []);
     // Nor is there a Load More, or a wait for every row
@@ -615,10 +617,10 @@ suite("Page Test Suite", () => {
     const provider = new QvdEditorProvider({ extensionPath: root, extensionUri: vscode.Uri.file(root) });
     const webview = recordingWebview();
     await provider.updateWebview(path.join(testData, "chicago_taxi_rides", "chicago_taxi_rides_2016_01.qvd"), webview);
-    assert.ok(webview.html.includes("const searchAsYouType = false;"));
+    assert.strictEqual(pageDataOf(webview.html).searchAsYouType, false);
     assert.ok(webview.html.includes("Search all rows, then press Enter"));
     await provider.updateWebview(inventoryParts, webview);
-    assert.ok(webview.html.includes("const searchAsYouType = true;"));
+    assert.strictEqual(pageDataOf(webview.html).searchAsYouType, true);
   });
 
   test("Closing the editor while it opens leaves the closed panel alone", async () => {

@@ -27,6 +27,17 @@ function scriptsOf(html) {
 }
 
 /**
+ * What the extension tells the QVD editor's page, as the page's script reads it
+ * @param {string} html - The page
+ * @returns {object|null} The page's pageData; null for a page that isn't the viewer's, such
+ *   as an error page
+ */
+function pageDataOf(html) {
+  const literal = /const pageData = (.*);/.exec(html);
+  return literal && JSON.parse(literal[1]);
+}
+
+/**
  * A canvas's drawing context, as much of one as Chart.js uses, which keeps what is drawn
  * on it, and in which colour
  * @param {object} canvas - The canvas
@@ -202,11 +213,14 @@ function fakePage(theme = {}, kind = undefined) {
     addEventListener: (type, listener) => (page.listeners[type] ??= []).push(listener),
   });
   context.window = context;
-  // Each script the page runs after Tabulator's, which is its first
-  page.load = (html) => {
-    for (const { code } of scriptsOf(html).slice(1)) {
+  // Each script the page runs after Tabulator's, which is its first. A test can look at the
+  // page after each of them: ran is given how many are left
+  page.load = (html, ran = () => {}) => {
+    const scripts = scriptsOf(html).slice(1);
+    scripts.forEach(({ code }, index) => {
       vm.runInContext(code, context);
-    }
+      ran(scripts.length - 1 - index);
+    });
   };
   page.dispatch = (type, event = {}) => (page.listeners[type] ?? []).forEach((listener) => listener(event));
   // An element by its id, as the page's script gets it
@@ -232,4 +246,4 @@ function fakePage(theme = {}, kind = undefined) {
   return page;
 }
 
-module.exports = { fakePage, scriptsOf };
+module.exports = { fakePage, pageDataOf, scriptsOf };

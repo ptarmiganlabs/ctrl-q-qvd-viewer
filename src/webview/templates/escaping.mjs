@@ -4,7 +4,7 @@
  * Field names, comments, lineage statements and cell values are whatever the file
  * says, and none of them may become part of a page. In a page's HTML they are
  * escaped, by escapeHtml() or the html tag: both come from
- * src/webview/client/html.js, which the editor page's own script inlines too. As
+ * src/webview/client/html.js, which the editor page inlines too. As
  * data in a page's script they are written by scriptJson(), so that the HTML
  * parser can't end the script early. In the profiling report, which is Markdown,
  * they are written by markdownText().

@@ -4,9 +4,9 @@ import { join } from "path";
 /**
  * Utility functions for loading webview assets
  *
- * The libraries the webview inlines are copied from their npm packages into
- * dist/webview when the extension is built: see copyWebviewLibsPlugin in
- * esbuild.js.
+ * The libraries the webviews inline are copied from their npm packages into
+ * dist/webview when the extension is built, and so are the webviews' own scripts, from
+ * src/webview/client: see copyWebviewLibsPlugin in esbuild.js.
  */
 
 /**
@@ -24,96 +24,26 @@ export function getNonce() {
 }
 
 /**
- * Get Tabulator library inlined as string
+ * One of the files the webviews inline, as a string
  * @param {string} extensionPath - The extension path
- * @returns {string} Tabulator JS library content
+ * @param {string} name - Its name in dist/webview, such as tabulator.min.css or html.js
+ * @returns {string} Its content
  */
-export function getTabulatorJs(extensionPath) {
-  const tabulatorPath = join(
-    extensionPath,
-    "dist",
-    "webview",
-    "tabulator.min.js"
-  );
-  return readFileSync(tabulatorPath, "utf8");
+export function getWebviewAsset(extensionPath, name) {
+  return readFileSync(join(extensionPath, "dist", "webview", name), "utf8");
 }
 
 /**
- * Get Tabulator CSS inlined as string
+ * Script elements for a page, one per script, which the page runs in their order. The
+ * page's content security policy runs a script by its nonce only. The scripts share one
+ * scope: what one declares at its top level, the ones after it can use.
  * @param {string} extensionPath - The extension path
- * @returns {string} Tabulator CSS content
+ * @param {string} nonce - The page's nonce
+ * @param {Array<string>} names - The scripts' names in dist/webview
+ * @returns {string} The elements
  */
-export function getTabulatorCss(extensionPath) {
-  const tabulatorCssPath = join(
-    extensionPath,
-    "dist",
-    "webview",
-    "tabulator.min.css"
-  );
-  return readFileSync(tabulatorCssPath, "utf8");
-}
-
-/**
- * Get Chart.js library inlined as string
- * @param {string} extensionPath - The extension path
- * @returns {string} Chart.js library content
- */
-export function getChartJs(extensionPath) {
-  const chartPath = join(extensionPath, "dist", "webview", "chart.umd.js");
-  return readFileSync(chartPath, "utf8");
-}
-
-/**
- * Get the charts' colours, which follow the theme, shared by both webviews,
- * inlined as string: see src/webview/client/chartColors.js
- * @param {string} extensionPath - The extension path
- * @returns {string} Script content
- */
-export function getChartColorsJs(extensionPath) {
-  const scriptPath = join(extensionPath, "dist", "webview", "chartColors.js");
-  return readFileSync(scriptPath, "utf8");
-}
-
-/**
- * Get the profiling histogram's chart and table script, shared by both
- * webviews, inlined as string
- * @param {string} extensionPath - The extension path
- * @returns {string} Script content
- */
-export function getHistogramViewJs(extensionPath) {
-  const scriptPath = join(extensionPath, "dist", "webview", "histogramView.js");
-  return readFileSync(scriptPath, "utf8");
-}
-
-/**
- * Get escapeHtml() and the html tag, which the extension uses too, inlined as
- * string: see src/webview/client/html.js
- * @param {string} extensionPath - The extension path
- * @returns {string} Script content
- */
-export function getHtmlJs(extensionPath) {
-  const scriptPath = join(extensionPath, "dist", "webview", "html.js");
-  return readFileSync(scriptPath, "utf8");
-}
-
-/**
- * Get the Data tab's grid, which asks the extension for a page of rows at a
- * time, inlined as string: see src/webview/client/dataGrid.js
- * @param {string} extensionPath - The extension path
- * @returns {string} Script content
- */
-export function getDataGridJs(extensionPath) {
-  const scriptPath = join(extensionPath, "dist", "webview", "dataGrid.js");
-  return readFileSync(scriptPath, "utf8");
-}
-
-/**
- * Get the notice that the file has changed on disk, and what a refresh keeps of the
- * page, inlined as string: see src/webview/client/fileState.js
- * @param {string} extensionPath - The extension path
- * @returns {string} Script content
- */
-export function getFileStateJs(extensionPath) {
-  const scriptPath = join(extensionPath, "dist", "webview", "fileState.js");
-  return readFileSync(scriptPath, "utf8");
+export function inlineScripts(extensionPath, nonce, names) {
+  return names
+    .map((name) => `<script nonce="${nonce}">/* ${name} */\n${getWebviewAsset(extensionPath, name)}\n</script>`)
+    .join("\n");
 }

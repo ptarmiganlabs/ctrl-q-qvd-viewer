@@ -1,11 +1,4 @@
-import {
-  getNonce,
-  getTabulatorJs,
-  getTabulatorCss,
-  getChartJs,
-  getChartColorsJs,
-  getHistogramViewJs,
-} from "../assetLoader.mjs";
+import { getNonce, getWebviewAsset, inlineScripts } from "../assetLoader.mjs";
 import { escapeHtml, html, scriptJson } from "./escaping.mjs";
 import { createHelpIconHtml } from "../qualityMetricHelp.mjs";
 import { shownDate } from "../../qvdTemporalAnalysis.mjs";
@@ -20,11 +13,7 @@ import { shownDate } from "../../qvdTemporalAnalysis.mjs";
  */
 export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
   const nonce = getNonce();
-  const tabulatorJs = getTabulatorJs(extensionPath);
-  const tabulatorCss = getTabulatorCss(extensionPath);
-  const chartJs = getChartJs(extensionPath);
-  const chartColorsJs = getChartColorsJs(extensionPath);
-  const histogramViewJs = getHistogramViewJs(extensionPath);
+  const tabulatorCss = getWebviewAsset(extensionPath, "tabulator.min.css");
 
   // The page's body is an html`...` literal, so every value in it is escaped, and
   // only HTML that html made, such as each help icon, goes in as it is. The field's
@@ -1529,63 +1518,13 @@ export function getVisualAnalysisHtml(extensionPath, fieldResult, qvdFileName) {
     </div>
     `}
     
-    <script nonce="${nonce}">
-        ${tabulatorJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        ${chartJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* The charts' colours, which follow the theme, shared with the QVD editor */
-        ${chartColorsJs}
-    </script>
-    
-    <script nonce="${nonce}">
-        /* A profiled field's chart and table, shared with the QVD editor */
-        ${histogramViewJs}
-    </script>
+    ${inlineScripts(extensionPath, nonce, ["tabulator.min.js", "chart.umd.js", "chartColors.js", "histogramView.js"])}
     
     <script nonce="${nonce}">
         const fieldResult = ${scriptJson(fieldResult)};
-        
-        // The field's chart and table: see histogramView.js
-        const view = createFieldView(document.getElementById('profiling-chart'), '#profiling-table');
-        chartTheme.follow();
-        
-        // Bins over every numeric value, from the profiler
-        const showHistogram = () => view.showHistogram(fieldResult.statistics.histogram);
-        const showFrequency = () => view.showFrequency(fieldResult.distributions);
-        
-        // Create initial chart based on field type
-        if (fieldResult.isNumeric && fieldResult.statistics && fieldResult.statistics.isNumeric) {
-            showHistogram();
-            
-            // Add event listeners for chart toggle buttons
-            document.getElementById('btn-histogram').addEventListener('click', function() {
-                showHistogram();
-                document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
-                this.classList.add('active');
-                this.style.background = 'var(--vscode-button-background)';
-                this.style.color = 'var(--vscode-button-foreground)';
-                document.getElementById('btn-frequency').style.background = 'var(--vscode-button-secondaryBackground)';
-                document.getElementById('btn-frequency').style.color = 'var(--vscode-button-secondaryForeground)';
-            });
-            
-            document.getElementById('btn-frequency').addEventListener('click', function() {
-                showFrequency();
-                document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
-                this.classList.add('active');
-                this.style.background = 'var(--vscode-button-background)';
-                this.style.color = 'var(--vscode-button-foreground)';
-                document.getElementById('btn-histogram').style.background = 'var(--vscode-button-secondaryBackground)';
-                document.getElementById('btn-histogram').style.color = 'var(--vscode-button-secondaryForeground)';
-            });
-        } else {
-            showFrequency();
-        }
     </script>
+    
+    ${inlineScripts(extensionPath, nonce, ["analysisPanel.js"])}
 </body>
 </html>`;
 }
