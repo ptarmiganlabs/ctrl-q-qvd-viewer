@@ -55,11 +55,11 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Entropy_(information_theory)",
   },
   totalRowsProfiling: {
-    text: "Rows this profiling analyzed: all of the QVD file's rows.\n\nProfiling reads the whole file into memory, so on a very large QVD it can take a while, or be refused for memory with a message that says so.",
+    text: "Rows this profiling analyzed: all of the QVD file's rows.\n\nProfiling reads only the fields you select, a chunk of rows at a time. On a very large QVD it can take a while. A field with a great many distinct values can need more memory than there is, and a message then says so.",
     link: "https://en.wikipedia.org/wiki/Data_profiling",
   },
   truncatedDistribution: {
-    text: "All loaded rows are analyzed, but the distribution display is limited to the most frequent unique values for performance. For example, if you have 98,543 rows with 5,234 unique values, all 98,543 rows are analyzed, but only the top 1,000 most frequent unique values are displayed in the distribution table.",
+    text: "All of the file's rows are analyzed, but the distribution display is limited to the most frequent unique values for performance. For example, if you have 98,543 rows with 5,234 unique values, all 98,543 rows are analyzed, but only the top 1,000 most frequent unique values are displayed in the distribution table.",
     link: "https://en.wikipedia.org/wiki/Data_profiling",
   },
   dataQualityAssessment: {

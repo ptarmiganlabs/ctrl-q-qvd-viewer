@@ -16,7 +16,6 @@ test-performance.sh
 # Documentation
 docs/**
 README.md
-vsc-extension-quickstart.md
 
 # Media the extension doesn't load: it uses only the logos
 media/screenshot/**

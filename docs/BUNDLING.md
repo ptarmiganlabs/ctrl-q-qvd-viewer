@@ -1,6 +1,6 @@
 # Extension Bundling
 
-This extension uses [esbuild](https://esbuild.github.io/) to bundle the source code into a single file for better performance and to ensure compatibility with VS Code for Web (github.dev, vscode.dev).
+This extension uses [esbuild](https://esbuild.github.io/) to bundle the source code into a single file, so that it loads faster and the package stays small. It doesn't run in VS Code for the Web (github.dev, vscode.dev): it reads QVDs with Node.js.
 
 For more details on bundling VS Code extensions, see the [official documentation](https://aka.ms/vscode-bundle-extension).
 
@@ -19,13 +19,13 @@ The bundled extension is output to `dist/extension.js`. The `main` field in `pac
 
 - Includes sourcemaps for debugging
 - Not minified for easier troubleshooting
-- ~6.8MB bundle + 4.9MB sourcemap
+- About 4.9 MB, and a sourcemap of 2.9 MB
 
 ### Production Build
 
 - Minified for smallest size
 - No sourcemaps
-- ~3.0MB bundle
+- About 2.3 MB
 
 ## Publishing
 

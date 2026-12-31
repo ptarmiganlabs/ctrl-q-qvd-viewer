@@ -369,8 +369,10 @@ suite("Editor Jobs Test Suite", () => {
       try {
         await withHandler(qvdPath, { save: async () => vscode.Uri.file(target) }, async ({ send, infos, progress }) => {
           const exported = send({ command: "exportData", format: "csv" });
-          for (let turn = 0; turn < 100 && progress.reports.length === 0; turn++) {
-            await new Promise((resolve) => setImmediate(resolve));
+          // By time, not by a count of the event loop's turns, which go by quickly on a busy computer
+          const deadline = Date.now() + 5000;
+          while (progress.reports.length === 0 && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
           }
           assert.deepStrictEqual(progress.reports, ["Starting…"], "It shows while it waits");
           progress.cancel();
