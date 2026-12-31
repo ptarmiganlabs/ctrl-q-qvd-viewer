@@ -31,6 +31,17 @@ const esbuildProblemMatcherPlugin = {
   },
 };
 
+// The webviews' own scripts and styles
+const clientDir = path.join(__dirname, "src", "webview", "client");
+
+/**
+ * The files in clientDir that the webviews inline
+ * @returns {string[]} Their names
+ */
+function clientFiles() {
+  return fs.readdirSync(clientDir).filter((file) => /\.(js|css)$/.test(file));
+}
+
 /**
  * Copy the libraries the webview inlines, Tabulator and Chart.js, into
  * dist/webview, where the webview templates read them from. Taking them from
@@ -43,6 +54,13 @@ const copyWebviewLibsPlugin = {
   name: "copy-webview-libs",
 
   setup(build) {
+    // The client files aren't bundled, so a watch build has to be told of them. Giving no
+    // contents leaves the entry file to be loaded as usual.
+    build.onLoad({ filter: /[\\/]src[\\/]extension\.mjs$/ }, () => ({
+      watchFiles: clientFiles().map((name) => path.join(clientDir, name)),
+      watchDirs: [clientDir],
+    }));
+
     build.onEnd(() => {
       const { outdir, outfile } = build.initialOptions;
       const targetDir = path.join(outdir ?? path.dirname(outfile), "webview");
@@ -60,8 +78,7 @@ const copyWebviewLibsPlugin = {
           "chart.umd.js"
         ),
       };
-      const clientDir = path.join(__dirname, "src", "webview", "client");
-      for (const name of fs.readdirSync(clientDir).filter((file) => /\.(js|css)$/.test(file))) {
+      for (const name of clientFiles()) {
         libs[name] = path.join(clientDir, name);
       }
       for (const [name, source] of Object.entries(libs)) {
