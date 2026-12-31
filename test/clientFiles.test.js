@@ -58,6 +58,22 @@ suite("Client Files Test Suite", () => {
     assert.deepStrictEqual(extra, [], "delete dist and build again if these are left from another branch");
   });
 
+  test("A rule both pages have is in the style sheet they share, before each page's own", () => {
+    const rulesOf = (name) => {
+      const source = fs.readFileSync(path.join(clientDir, name), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+      return [...source.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((rule) => rule[0].replace(/\s+/g, " ").trim());
+    };
+    const pages = { "editorPage.css": PAGES["editorPage.js"](), "analysisPanel.css": PAGES["analysisPanel.js"]() };
+    const [editor, panel] = Object.keys(pages).map(rulesOf);
+    assert.ok(editor.length > 50 && panel.length > 5 && rulesOf("shared.css").length > 40, "the rules are found");
+    assert.deepStrictEqual(panel.filter((rule) => editor.includes(rule)), []);
+    for (const [name, html] of Object.entries(pages)) {
+      const placeOf = (file) => html.indexOf(fs.readFileSync(path.join(root, "dist", "webview", file), "utf8"));
+      const places = ["tabulator.min.css", "shared.css", name].map(placeOf);
+      assert.ok(places[0] >= 0 && places[0] < places[1] && places[1] < places[2], `${name}: ${places}`);
+    }
+  });
+
   for (const [last, pageHtml] of Object.entries(PAGES)) {
     // A page's scripts share one scope, and a second function of the same name takes the
     // place of the first, with no error
