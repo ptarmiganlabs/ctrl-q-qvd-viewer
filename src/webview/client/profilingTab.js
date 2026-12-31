@@ -8,7 +8,7 @@
  */
 
 /* exported setupProfilingTab, setupProfilingMessages */
-/* global pageData, vscode, logger, html, trustedHtml, createFieldView, fileNotice, showJobState */
+/* global pageData, vscode, logger, html, trustedHtml, shownDate, createFieldView, fileNotice, showJobState */
 
 // Each profiled field's chart and table: see createFieldView() in histogramView.js
 let profilingViews = [];
@@ -77,21 +77,6 @@ function setupProfilingMessages() {
  */
 function createHelpIcon(metricKey) {
     return trustedHtml(pageData.helpIcons[metricKey] ?? '');
-}
-
-/**
- * A date of the temporal analysis, as its wall clock: a date is held in its UTC
- * fields, whatever the time zone (#158)
- * @param {string|number|Date|null} date - The date
- * @param {boolean} timestamps - Whether to show its time of day too
- * @returns {string} YYYY-MM-DD, or YYYY-MM-DD hh:mm:ss; N/A for none
- */
-function shownDate(date, timestamps) {
-    if (date === null || date === undefined) {
-        return 'N/A';
-    }
-    const iso = new Date(date).toISOString();
-    return timestamps ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
 }
 
 // Profiling functions
