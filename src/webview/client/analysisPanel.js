@@ -5,7 +5,7 @@
  * which also writes fieldResult, the field's result from the profiler.
  */
 
-/* global fieldResult, chartTheme, createFieldView */
+/* global fieldResult, chartTheme, createFieldView, followChartButtons */
 
 // The field's chart and table: see histogramView.js
 const view = createFieldView(document.getElementById('profiling-chart'), '#profiling-table');
@@ -19,26 +19,10 @@ const showFrequency = () => view.showFrequency(fieldResult.distributions);
 if (fieldResult.isNumeric && fieldResult.statistics && fieldResult.statistics.isNumeric) {
     showHistogram();
 
-    // Add event listeners for chart toggle buttons
-    document.getElementById('btn-histogram').addEventListener('click', function() {
-        showHistogram();
-        document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
-        this.classList.add('active');
-        this.style.background = 'var(--vscode-button-background)';
-        this.style.color = 'var(--vscode-button-foreground)';
-        document.getElementById('btn-frequency').style.background = 'var(--vscode-button-secondaryBackground)';
-        document.getElementById('btn-frequency').style.color = 'var(--vscode-button-secondaryForeground)';
-    });
-
-    document.getElementById('btn-frequency').addEventListener('click', function() {
-        showFrequency();
-        document.querySelectorAll('.chart-toggle-btn').forEach(btn => btn.classList.remove('active'));
-        this.classList.add('active');
-        this.style.background = 'var(--vscode-button-background)';
-        this.style.color = 'var(--vscode-button-foreground)';
-        document.getElementById('btn-histogram').style.background = 'var(--vscode-button-secondaryBackground)';
-        document.getElementById('btn-histogram').style.color = 'var(--vscode-button-secondaryForeground)';
-    });
+    followChartButtons(
+        document.getElementById('btn-histogram'), showHistogram,
+        document.getElementById('btn-frequency'), showFrequency
+    );
 } else {
     showFrequency();
 }

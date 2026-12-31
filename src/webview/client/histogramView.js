@@ -7,7 +7,7 @@
  * The bins come from the profiler: see calculateHistogram in src/qvdStatistics.mjs.
  */
 
-/* exported createFieldView */
+/* exported createFieldView, followChartButtons */
 /* global chartTheme */
 
 /**
@@ -221,4 +221,28 @@ function createFieldView(canvas, tableSelector) {
     },
     destroy,
   };
+}
+
+/**
+ * The buttons that choose what a numeric field's chart shows: a click on one draws its
+ * chart, and marks it as the chosen one
+ * @param {HTMLButtonElement} histogramButton - The button for the histogram
+ * @param {function(): void} showHistogram - What draws it
+ * @param {HTMLButtonElement} frequencyButton - The button for the frequency chart
+ * @param {function(): void} showFrequency - What draws that
+ */
+function followChartButtons(histogramButton, showHistogram, frequencyButton, showFrequency) {
+  function follow(button, show, other) {
+    button.addEventListener("click", () => {
+      show();
+      button.classList.add("active");
+      button.style.background = "var(--vscode-button-background)";
+      button.style.color = "var(--vscode-button-foreground)";
+      other.classList.remove("active");
+      other.style.background = "var(--vscode-button-secondaryBackground)";
+      other.style.color = "var(--vscode-button-secondaryForeground)";
+    });
+  }
+  follow(histogramButton, showHistogram, frequencyButton);
+  follow(frequencyButton, showFrequency, histogramButton);
 }

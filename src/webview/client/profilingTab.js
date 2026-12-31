@@ -8,7 +8,7 @@
  */
 
 /* exported setupProfilingTab, setupProfilingMessages */
-/* global pageData, vscode, logger, html, trustedHtml, shownDate, createProfilingCards, createFieldView, fileNotice, showJobState */
+/* global pageData, vscode, logger, html, trustedHtml, shownDate, createProfilingCards, createFieldView, followChartButtons, fileNotice, showJobState */
 
 // Each profiled field's chart and table: see createFieldView() in histogramView.js
 let profilingViews = [];
@@ -380,25 +380,7 @@ function displayProfilingResults(results) {
             const frequencyBtn = document.getElementById(`btn-frequency-${index}`);
 
             if (histogramBtn && frequencyBtn) {
-                histogramBtn.addEventListener('click', function() {
-                    showHistogram();
-                    this.classList.add('active');
-                    this.style.background = 'var(--vscode-button-background)';
-                    this.style.color = 'var(--vscode-button-foreground)';
-                    frequencyBtn.classList.remove('active');
-                    frequencyBtn.style.background = 'var(--vscode-button-secondaryBackground)';
-                    frequencyBtn.style.color = 'var(--vscode-button-secondaryForeground)';
-                });
-
-                frequencyBtn.addEventListener('click', function() {
-                    showFrequency();
-                    this.classList.add('active');
-                    this.style.background = 'var(--vscode-button-background)';
-                    this.style.color = 'var(--vscode-button-foreground)';
-                    histogramBtn.classList.remove('active');
-                    histogramBtn.style.background = 'var(--vscode-button-secondaryBackground)';
-                    histogramBtn.style.color = 'var(--vscode-button-secondaryForeground)';
-                });
+                followChartButtons(histogramBtn, showHistogram, frequencyBtn, showFrequency);
             } else {
                 logger.error(`Toggle buttons not found for field ${index}`);
             }
