@@ -112,10 +112,9 @@ suite("Statistical Analysis Test Suite", () => {
     const stats = qvdStatistics.calculateStatistics(data, "value");
 
     assert.strictEqual(stats.spread.range, 40);
-    assert.ok(
-      Math.abs(stats.spread.stdDev - 15.81) < 0.1,
-      "Sample standard deviation should be approximately 15.81"
-    );
+    // Of a sample: the squares of -20, -10, 0, 10 and 20, over 4
+    assert.strictEqual(stats.spread.variance, 250);
+    assert.strictEqual(stats.spread.stdDev, Math.sqrt(250));
   });
 
   test("Statistics calculation - with nulls", () => {
@@ -192,11 +191,7 @@ suite("Statistical Analysis Test Suite", () => {
   });
 
   test("Format number - very small values", () => {
-    const result = qvdStatistics.formatNumber(0.00001);
-    assert.ok(
-      result.includes("e"),
-      "Very small numbers should use exponential notation"
-    );
+    assert.strictEqual(qvdStatistics.formatNumber(0.00001), "1.00e-5");
   });
 
   test("Statistics calculation - mode detection", () => {
@@ -212,8 +207,7 @@ suite("Statistical Analysis Test Suite", () => {
     const stats = qvdStatistics.calculateStatistics(data, "value");
 
     assert.strictEqual(stats.isNumeric, true);
-    assert.ok(Array.isArray(stats.descriptive.mode));
-    assert.ok(stats.descriptive.mode.includes(3), "Mode should include 3");
+    assert.deepStrictEqual(stats.descriptive.mode, [3]);
   });
 
   test("Statistics calculation - non-numeric field", () => {
@@ -233,17 +227,12 @@ suite("Statistical Analysis Test Suite", () => {
 
     const stats = qvdStatistics.calculateStatistics(data, "value");
 
-    // Check percentiles are in expected range
-    assert.ok(
-      stats.distribution.percentiles.p10 >= 9 &&
-        stats.distribution.percentiles.p10 <= 11,
-      "10th percentile should be around 10"
-    );
-    assert.ok(
-      stats.distribution.percentiles.p90 >= 89 &&
-        stats.distribution.percentiles.p90 <= 91,
-      "90th percentile should be around 90"
-    );
+    // Between the two values nearest, as Qlik's Fractile() and Excel's PERCENTILE.INC()
+    // are: the 10th is 0.1 * 99 = 9.9 steps from the first value
+    for (const [name, expected] of [["p10", 10.9], ["p50", 50.5], ["p90", 90.1]]) {
+      const actual = stats.distribution.percentiles[name];
+      assert.ok(Math.abs(actual - expected) < 1e-9, `${name} is ${actual}, not ${expected}`);
+    }
   });
 
   test("Statistics calculation - empty data", () => {

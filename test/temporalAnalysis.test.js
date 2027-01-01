@@ -132,7 +132,7 @@ suite("Temporal Analysis Test Suite", () => {
       assert.strictEqual(
         isDate,
         false,
-        "Should not detect field with <80% dates"
+        "Should not detect field with <90% dates"
       );
     });
   });
@@ -224,13 +224,11 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(analysis.distribution.byYear.length > 0);
-      
-      // Check that we have data for different years
-      const years = analysis.distribution.byYear.map(item => item.period);
-      assert.ok(years.includes("2022"));
-      assert.ok(years.includes("2023"));
-      assert.ok(years.includes("2024"));
+      assert.deepStrictEqual(analysis.distribution.byYear, [
+        { period: "2022", count: 2 },
+        { period: "2023", count: 2 },
+        { period: "2024", count: 1 },
+      ]);
     });
 
     test("Calculate monthly distribution", () => {
@@ -247,13 +245,11 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(analysis.distribution.byMonth.length > 0);
-      
-      // Check for specific months
-      const months = analysis.distribution.byMonth.map(item => item.period);
-      assert.ok(months.includes("January"));
-      assert.ok(months.includes("February"));
-      assert.ok(months.includes("March"));
+      assert.deepStrictEqual(analysis.distribution.byMonth, [
+        { period: "January", count: 2 },
+        { period: "February", count: 1 },
+        { period: "March", count: 1 },
+      ]);
     });
 
     test("Calculate day of week distribution", () => {
@@ -270,14 +266,11 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(analysis.distribution.byDayOfWeek.length > 0);
-      
-      // Find Monday count
-      const mondayData = analysis.distribution.byDayOfWeek.find(
-        item => item.period === "Monday"
-      );
-      assert.ok(mondayData);
-      assert.strictEqual(mondayData.count, 2);
+      assert.deepStrictEqual(analysis.distribution.byDayOfWeek, [
+        { period: "Monday", count: 2 },
+        { period: "Tuesday", count: 1 },
+        { period: "Wednesday", count: 1 },
+      ]);
     });
 
     test("Calculate quarterly distribution", () => {
@@ -294,14 +287,12 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(analysis.distribution.byQuarter.length > 0);
-      
-      // Check for quarters
-      const quarters = analysis.distribution.byQuarter.map(item => item.period);
-      assert.ok(quarters.includes("Q1 2024"));
-      assert.ok(quarters.includes("Q2 2024"));
-      assert.ok(quarters.includes("Q3 2024"));
-      assert.ok(quarters.includes("Q4 2024"));
+      assert.deepStrictEqual(analysis.distribution.byQuarter, [
+        { period: "Q1 2024", count: 1 },
+        { period: "Q2 2024", count: 1 },
+        { period: "Q3 2024", count: 1 },
+        { period: "Q4 2024", count: 1 },
+      ]);
     });
   });
 
@@ -397,10 +388,11 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(
-        analysis.trends.trendType === "moderate_growth" ||
-          analysis.trends.trendType === "strong_growth"
-      );
+      // Two rows more each month, on a mean of seven: 29%, and strong is above 20%
+      assert.strictEqual(analysis.trends.trendType, "strong_growth");
+      assert.strictEqual(analysis.trends.slope, 2);
+      assert.strictEqual(analysis.trends.periodCount, 6);
+      assert.strictEqual(analysis.trends.groupUnit, "month");
     });
 
     test("Detect constant trend", () => {
@@ -430,10 +422,8 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(
-        analysis.trends.trendType === "insufficient_data" ||
-          analysis.trends.trendType === "constant"
-      );
+      // Fewer than four distinct days
+      assert.strictEqual(analysis.trends.trendType, "insufficient_data");
     });
   });
 
@@ -488,7 +478,7 @@ suite("Temporal Analysis Test Suite", () => {
     test("Format datetime correctly", () => {
       const date = new Date("2024-01-15T10:30:00.000Z");
       const formatted = qvdTemporalAnalysis.formatDateTime(date);
-      assert.ok(formatted.startsWith("2024-01-15T10:30:00"));
+      assert.strictEqual(formatted, "2024-01-15T10:30:00.000Z");
     });
 
     test("Handle null dates", () => {
@@ -597,12 +587,17 @@ suite("Temporal Analysis Test Suite", () => {
       );
 
       assert.strictEqual(analysis.isDate, true);
-      assert.ok(analysis.range);
-      assert.ok(analysis.distribution);
+      assert.strictEqual(analysis.range.spanDays, 91);
+      // A date stands for its whole day: from 1 January to the end of 1 April
+      assert.strictEqual(analysis.range.spanDescription, "3 months");
+      assert.deepStrictEqual(analysis.distribution.byYear, [{ period: "2024", count: 4 }]);
       assert.strictEqual(analysis.cadence.unit, "month");
-      assert.ok(analysis.gaps);
-      assert.ok(analysis.trends);
-      assert.ok(analysis.quality);
+      assert.strictEqual(analysis.gaps.hasGaps, false);
+      assert.strictEqual(analysis.gaps.coverage, 100);
+      assert.strictEqual(analysis.gaps.expectedPeriods, 4);
+      assert.strictEqual(analysis.trends.trendType, "constant");
+      assert.strictEqual(analysis.quality.validDateCount, 4);
+      assert.strictEqual(analysis.quality.validPercentage, 100);
     });
   });
 });
