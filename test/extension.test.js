@@ -3,67 +3,52 @@ const vscode = require("vscode");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const Papa = require("papaparse");
+const { PATIENCE_MS, watchPages } = require("./shownPages");
 
-let QvdReader;
-let extensionApi;
+const testData = path.join(__dirname, "..", "test-data");
+const stockholm = path.join(testData, "stockholm_temp", "stockholm_temp.qvd");
+
+/**
+ * The extension, as VS Code has it
+ * @returns {vscode.Extension} The extension
+ */
+function theExtension() {
+  const extension = vscode.extensions.getExtension("ptarmiganlabs.ctrl-q-qvd-viewer");
+  assert.ok(extension, "VS Code has the extension");
+  return extension;
+}
+
+/**
+ * What the grid says below its first page of 100 rows. The computer's language decides
+ * what separates the thousands, if anything
+ * @param {number} rows - The file's rows
+ * @returns {RegExp} The text
+ */
+function counterOf(rows) {
+  return new RegExp(`^Showing 1-100 of ${String(rows).replace(/\B(?=(\d{3})+$)/g, "\\D?")} rows$`);
+}
 
 suite("Extension Test Suite", () => {
-  vscode.window.showInformationMessage("Start all tests.");
+  suiteSetup(() => theExtension().activate());
 
-  // Load QvdReader before running tests and activate extension
-  suiteSetup(async () => {
-    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
+  test("A QVD's header gives its rows and its fields", async () => {
+    const { default: QvdReader } = await import("../src/qvdReader.mjs");
+    const { metadata, columns, totalRows } = await new QvdReader().readHeader(stockholm);
 
-    // Ensure extension is activated and get the API
-    const ext = vscode.extensions.getExtension(
-      "ptarmiganlabs.ctrl-q-qvd-viewer"
-    );
-    if (ext && !ext.isActive) {
-      extensionApi = await ext.activate();
-    }
-
-    // Wait a bit for complete activation
-    await new Promise((resolve) => setTimeout(resolve, 500));
-  });
-
-  test("QVD Reader - Metadata Extraction", async () => {
-    const reader = new QvdReader();
-    const testFilePath = path.join(
-      __dirname,
-      "..",
-      "test-data",
-      "stockholm_temp",
-      "stockholm_temp.qvd"
-    );
-
-    const result = await reader.readHeader(testFilePath);
-
-    // Check that metadata was extracted
-    assert.notStrictEqual(result.metadata, null);
-    // Note: Using actual data from stockholm_temp.qvd file
-    assert.ok(result.metadata.noOfRecords > 0);
-    assert.ok(result.columns.length > 0);
-    assert.ok(result.metadata.fields.length > 0);
-  });
-
-  test("QVD Reader - Field Information", async () => {
-    const reader = new QvdReader();
-    const testFilePath = path.join(
-      __dirname,
-      "..",
-      "test-data",
-      "stockholm_temp",
-      "stockholm_temp.qvd"
-    );
-
-    const result = await reader.readHeader(testFilePath);
-
-    // Check field names - verify we have some fields with actual names
-    const fieldNames = result.metadata.fields.map((f) => f.name);
-    assert.ok(fieldNames.length > 0, "Should have at least one field");
-    assert.ok(
-      fieldNames.every((name) => typeof name === "string" && name.length > 0),
-      "All field names should be non-empty strings"
+    // As the file's own XML header says, and as many rows as the CSV it was made from
+    assert.strictEqual(totalRows, 98543);
+    assert.strictEqual(metadata.noOfRecords, 98543);
+    assert.deepStrictEqual(columns, ["date", "raw", "homo", "adjust", "site"]);
+    assert.deepStrictEqual(
+      metadata.fields.map(({ name, noOfSymbols }) => [name, noOfSymbols]),
+      [
+        ["date", 98543],
+        ["raw", 513],
+        ["homo", 507],
+        ["adjust", 505],
+        ["site", 3],
+      ]
     );
   });
 
@@ -97,248 +82,129 @@ suite("Extension Test Suite", () => {
     }
   });
 
-  test("Extension Activation", async () => {
-    // Check that the extension is activated
-    const ext = vscode.extensions.getExtension(
-      "ptarmiganlabs.ctrl-q-qvd-viewer"
-    );
-    assert.ok(ext);
+  test("The extension is active, and every command it contributes is there to run", async () => {
+    const extension = theExtension();
+    assert.strictEqual(extension.isActive, true);
+
+    const contributed = extension.packageJSON.contributes.commands.map(({ command }) => command);
+    assert.ok(contributed.includes("ctrl-q-qvd-viewer.about"));
+    const commands = await vscode.commands.getCommands(true);
+    assert.deepStrictEqual(contributed.filter((command) => !commands.includes(command)), []);
   });
 
-  test("About Command Registration", async () => {
-    // Ensure extension is activated first
-    const ext = vscode.extensions.getExtension(
-      "ptarmiganlabs.ctrl-q-qvd-viewer"
-    );
-    if (ext && !ext.isActive) {
-      await ext.activate();
+  test("The logger writes each message to its output channel, with its level and data", () => {
+    const { logger } = theExtension().exports;
+    const channel = logger.getOutputChannel();
+    assert.strictEqual(channel.name, "Ctrl-Q QVD Viewer");
+
+    const lines = [];
+    logger.outputChannel = { appendLine: (line) => lines.push(line) };
+    try {
+      logger.log("a message");
+      logger.warn("a warning", { rows: 3 });
+      logger.error("an error", new Error("why"));
+    } finally {
+      logger.outputChannel = channel;
     }
-
-    // Wait a bit for command registration to complete
-    await new Promise((resolve) => setTimeout(resolve, 100));
-
-    // Check that the about command is registered
-    const commands = await vscode.commands.getCommands(true);
-    assert.ok(
-      commands.includes("ctrl-q-qvd-viewer.about"),
-      "About command should be registered"
-    );
+    const texts = lines.map((line) => line.replace(/^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\]/, "[time]"));
+    assert.deepStrictEqual(texts.slice(0, 5), [
+      "[time] [INFO] a message",
+      "[time] [WARN] a warning",
+      '  Data: {\n  "rows": 3\n}',
+      "[time] [ERROR] an error",
+      "  Error: why",
+    ]);
+    assert.match(texts[5], /^ {2}Stack: Error: why\n/);
+    assert.strictEqual(texts.length, 6);
   });
 });
 
-// Integration Tests Suite
+// The built extension, in the VS Code window the tests run in: the other suites open their
+// editors on stand-ins for VS Code's panel and for the page
 suite("Integration Test Suite", () => {
-  suiteSetup(async () => {
-    // Ensure extension is activated
-    const ext = vscode.extensions.getExtension(
-      "ptarmiganlabs.ctrl-q-qvd-viewer"
-    );
-    if (ext && !ext.isActive) {
-      await ext.activate();
-    }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+  let editor;
+
+  suiteSetup(() => theExtension().activate());
+
+  setup(() => {
+    editor = watchPages();
   });
 
-  test("Integration - Open Normal QVD File", async function () {
-    this.timeout(10000); // Increase timeout for file operations
+  // Also after a test that failed or took too long
+  teardown(() => editor.stop());
 
-    const testFilePath = path.join(
-      __dirname,
-      "..",
-      "test-data",
-      "stockholm_temp",
-      "stockholm_temp.qvd"
-    );
+  /**
+   * Check that a page is the viewer's, and that nothing went wrong in it
+   * @param {object} page - The page
+   */
+  function assertNoFailure(page) {
+    assert.strictEqual(page.shows.failure, null);
+    assert.deepStrictEqual(page.shows.errors, []);
+    assert.deepStrictEqual(page.asked.filter(({ level }) => level === "error"), []);
+    assert.deepStrictEqual(page.told.filter(({ command }) => command === "pageFailed"), []);
+  }
 
-    const uri = vscode.Uri.file(testFilePath);
+  test("A QVD opens with its fields and its first page of rows drawn", async function () {
+    this.timeout(2 * PATIENCE_MS);
+    const page = await editor.open(stockholm);
+    await editor.until(page, ({ shows }) => shows.rowCount > 0 && shows.counter, "The rows");
 
-    // Open the QVD file with the custom editor
-    await vscode.commands.executeCommand(
-      "vscode.openWith",
-      uri,
-      "ctrl-q-qvd-viewer.qvdEditor"
-    );
-
-    // Wait for the editor to open
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    // Custom editors don't create a text editor, but we can verify the file opened
-    // by checking that no error was thrown and the command completed successfully
-    // We can also verify logs were created
-    assert.ok(true, "QVD file opened successfully");
-
-    // Check logger output if available
-    if (extensionApi && extensionApi.logger) {
-      const logger = extensionApi.logger;
-      assert.ok(
-        logger.getOutputChannel(),
-        "Logger output channel should exist"
-      );
-    }
-
-    // Close the editor
-    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    // The first and the hundredth row of stockholm_temp.csv
+    const { headings, rowCount, firstRow, lastRow, counter } = page.shows;
+    assert.deepStrictEqual(headings, ["date", "raw", "homo", "adjust", "site"]);
+    assert.strictEqual(rowCount, 100);
+    assert.deepStrictEqual(firstRow, ["1756-01-01", "-8.7", "-8.7", "-8.7", "1"]);
+    assert.deepStrictEqual(lastRow, ["1756-04-09", "-999", "-0.2", "-0.2", "2"]);
+    assert.match(counter, counterOf(98543));
+    assertNoFailure(page);
   });
 
-  test("Integration - Open Empty QVD File", async function () {
-    this.timeout(10000);
+  test("A QVD with no rows opens with its fields, and says that it has none", async function () {
+    this.timeout(2 * PATIENCE_MS);
+    const page = await editor.open(path.join(testData, "misc", "empty_qvd.qvd"));
+    await editor.until(page, ({ shows }) => shows.counter && shows.placeholder, "That there are no rows");
 
-    const testFilePath = path.join(
-      __dirname,
-      "..",
-      "test-data",
-      "misc",
-      "empty_qvd.qvd"
-    );
-
-    // Check if file exists
-    if (!fs.existsSync(testFilePath)) {
-      this.skip(); // Skip if test file doesn't exist
-      return;
-    }
-
-    const uri = vscode.Uri.file(testFilePath);
-
-    // Open the empty QVD file
-    await vscode.commands.executeCommand(
-      "vscode.openWith",
-      uri,
-      "ctrl-q-qvd-viewer.qvdEditor"
-    );
-
-    // Wait for the editor to open
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    // The editor should still open (may show error message in webview)
-    // We're mainly checking that it doesn't crash
-    assert.ok(true, "Empty QVD file should be handled gracefully");
-
-    // Close the editor
-    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    const { headings, rowCount, counter, placeholder } = page.shows;
+    assert.deepStrictEqual(headings, ["Country", "Year", "Sales"]);
+    assert.strictEqual(rowCount, 0);
+    assert.strictEqual(counter, "No rows");
+    assert.strictEqual(placeholder, "This QVD has no rows.");
+    assertNoFailure(page);
   });
 
-  test("Integration - Open Damaged QVD File", async function () {
-    this.timeout(10000);
+  test("A damaged QVD opens with a page that says so, and no grid", async function () {
+    this.timeout(2 * PATIENCE_MS);
+    const page = await editor.open(path.join(testData, "misc", "damaged.qvd"));
+    await editor.until(page, ({ shows }) => shows.failure, "Why it can't be shown");
 
-    const testFilePath = path.join(
-      __dirname,
-      "..",
-      "test-data",
-      "misc",
-      "damaged.qvd"
-    );
-
-    // Check if file exists
-    if (!fs.existsSync(testFilePath)) {
-      this.skip(); // Skip if test file doesn't exist
-      return;
-    }
-
-    const uri = vscode.Uri.file(testFilePath);
-
-    // Open the damaged QVD file
-    await vscode.commands.executeCommand(
-      "vscode.openWith",
-      uri,
-      "ctrl-q-qvd-viewer.qvdEditor"
-    );
-
-    // Wait for the editor to open
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-
-    // The editor should open and show an error message
-    // We're mainly checking that it doesn't crash the extension
-    assert.ok(true, "Damaged QVD file should be handled gracefully");
-
-    // Close the editor
-    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    const { failure, headings, counter, errors } = page.shows;
+    assert.deepStrictEqual(failure, {
+      kind: "damaged",
+      title: "This QVD file appears to be corrupted or damaged",
+      buttons: ["Retry", "Show Logs"],
+    });
+    assert.deepStrictEqual(headings, []);
+    assert.strictEqual(counter, null);
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(page.asked, [], "it asks for no rows");
   });
 
-  test("Integration - Test Logger Functionality", async function () {
-    this.timeout(5000);
+  test("QVDs opened one after another each show their own fields and rows", async function () {
+    this.timeout(4 * PATIENCE_MS);
+    for (const name of ["colors", "sets", "themes"]) {
+      // The CSV each was made from
+      const csv = fs.readFileSync(path.join(testData, "lego", `${name}.csv`), "utf8");
+      const [fields, ...rows] = Papa.parse(csv, { skipEmptyLines: true }).data;
+      const page = await editor.open(path.join(testData, "lego", `${name}.qvd`));
+      await editor.until(page, ({ shows }) => shows.rowCount > 0 && shows.counter, `${name}'s rows`);
 
-    // Ensure extension is activated
-    const ext = vscode.extensions.getExtension(
-      "ptarmiganlabs.ctrl-q-qvd-viewer"
-    );
-
-    if (ext && ext.isActive && ext.exports) {
-      const logger = ext.exports.logger;
-
-      if (logger) {
-        // Test that logger methods exist
-        assert.ok(
-          typeof logger.log === "function",
-          "Logger should have log method"
-        );
-        assert.ok(
-          typeof logger.error === "function",
-          "Logger should have error method"
-        );
-        assert.ok(
-          typeof logger.warn === "function",
-          "Logger should have warn method"
-        );
-        assert.ok(
-          typeof logger.getOutputChannel === "function",
-          "Logger should have getOutputChannel method"
-        );
-
-        // Test logging
-        logger.log("Test log message from integration test");
-        logger.warn("Test warning message from integration test");
-
-        // Verify output channel exists
-        const outputChannel = logger.getOutputChannel();
-        assert.ok(outputChannel, "Logger output channel should exist");
-      } else {
-        console.log("Logger not available in extension exports");
-      }
+      const { headings, rowCount, firstRow, lastRow, counter } = page.shows;
+      assert.deepStrictEqual(headings, fields, name);
+      assert.strictEqual(rowCount, 100, name);
+      assert.deepStrictEqual(firstRow, rows[0], name);
+      assert.deepStrictEqual(lastRow, rows[99], name);
+      assert.match(counter, counterOf(rows.length), name);
+      assertNoFailure(page);
     }
-  });
-
-  test("Integration - Multiple QVD Files", async function () {
-    this.timeout(15000);
-
-    const legoDir = path.join(__dirname, "..", "test-data", "lego");
-
-    // Check if lego directory exists
-    if (!fs.existsSync(legoDir)) {
-      this.skip();
-      return;
-    }
-
-    // Get all QVD files in the lego directory
-    const qvdFiles = fs
-      .readdirSync(legoDir)
-      .filter((file) => file.toLowerCase().endsWith(".qvd"))
-      .slice(0, 3); // Test only first 3 files to keep test time reasonable
-
-    assert.ok(qvdFiles.length > 0, "Should have at least one QVD file to test");
-
-    for (const fileName of qvdFiles) {
-      const testFilePath = path.join(legoDir, fileName);
-      const uri = vscode.Uri.file(testFilePath);
-
-      // Open each QVD file
-      await vscode.commands.executeCommand(
-        "vscode.openWith",
-        uri,
-        "ctrl-q-qvd-viewer.qvdEditor"
-      );
-
-      // Wait for the editor to open
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-
-      // Close the editor
-      await vscode.commands.executeCommand(
-        "workbench.action.closeActiveEditor"
-      );
-
-      // Small delay between files
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-
-    assert.ok(true, "Multiple QVD files should open without errors");
   });
 });
