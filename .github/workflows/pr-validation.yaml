@@ -41,6 +41,11 @@ jobs:
       - name: Run linter
         run: npm run lint
 
+      # Those that need no VS Code, in several time zones. They take seconds, and come before the
+      # tests in VS Code, which run them again in the computer's own zone
+      - name: Run unit tests
+        run: npm run test:unit
+
       # The tests run in two VS Code builds of about 150 MB each, the minimum version and
       # the latest stable, which they would otherwise download on every run. Each is kept
       # under its own version, so a new stable release is downloaded once, and old ones
