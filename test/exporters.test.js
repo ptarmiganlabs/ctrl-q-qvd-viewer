@@ -2883,10 +2883,12 @@ suite("Exporter Test Suite", () => {
 
   suite("Ordinary Qlik field names, and QVDs with no rows (#159, #160, #161)", () => {
     // Names Qlik allows that Avro and XML don't, or that quote, bracket or delimit
-    const AWKWARD_NAMES = ["Region", "2020", "2019", "Order Date", "%Key", 'na"me', "Size [cm]", "Ölstuga", "Customer.Name", "x,y", "it's"];
+    const AWKWARD_NAMES = ["Region", "2020", "2019", "Order Date", "%Key", 'na"me', "Size [cm]", "Ölstuga", "Customer.Name", "x,y", "it's", "Code", "Long ID", "Note"];
+    // The last three are text that an export could take for numbers, or for nothing at all
     const AWKWARD_ROWS = [
-      ["North", 1, 2, "2024-01-02", "k1", 'q"uote', "x]y", "ö", "Cust 1", "a,b", "bell\u0007"],
-      ["South", 3, 4, "2024-02-03", "k2", null, "]", "å", "Cust 2", "c", "plain"],
+      ["North", 1, 2, "2024-01-02", "k1", 'q"uote', "x]y", "ö", "Cust 1", "a,b", "bell\u0007", "007", "12345678901234567890", ""],
+      ["South", 3, 4, "2024-02-03", "k2", null, "]", "å", "Cust 2", "c", "plain", "0042", "98765432109876543210", "  "],
+      ["West", 5, 6.5, "2024-03-04", "k3", "'", "[", "é", "Cust 3", ";", "\\", "1e5", "00000000000000000001", " padded "],
     ];
     const emptyQvd = path.join(__dirname, "..", "test-data", "misc", "empty_qvd.qvd");
     let awkwardQvd;
@@ -2973,6 +2975,83 @@ suite("Exporter Test Suite", () => {
       throw new Error(`No reader for ${format}`);
     }
 
+    /**
+     * The rows a file holds, each as its values in the file's order. CSV, XML and a Qlik
+     * script hold only text, so a number is its digits there
+     * @param {string} format - The format
+     * @param {string} file - The file
+     * @returns {Promise<Array<Array<*>>>} The rows
+     */
+    async function rowsIn(format, file) {
+      const text = () => fs.readFileSync(file, "utf8");
+      const ofAwkward = (row) => AWKWARD_NAMES.map((name) => row[name]);
+      const ofDatabase = (db, table) => {
+        try {
+          return db.prepare(`SELECT * FROM ${table}`).all().map(ofAwkward);
+        } finally {
+          db.close();
+        }
+      };
+      switch (format) {
+        case "csv":
+          return Papa.parse(text()).data.slice(1);
+        case "json":
+          return JSON.parse(text()).data.map(ofAwkward);
+        case "yaml":
+          return yaml.load(text()).map(ofAwkward);
+        case "xml": {
+          // Blank text is kept, which xml-js otherwise drops
+          const { record } = xmljs.xml2js(text(), { compact: true, captureSpacesBetweenElements: true }).data;
+          return record.map((row) =>
+            AWKWARD_NAMES.map((name) => {
+              const element = row[xmlExporter.xmlElementName(name)];
+              return element._attributes?.nil === "true" ? null : element._text ?? "";
+            })
+          );
+        }
+        case "xlsx":
+          return (await readExcel(file))[0].rows.slice(1).map((cells) => cells.map(([value]) => value));
+        case "parquet":
+          return (await readParquet(file)).rows.map(ofAwkward);
+        case "arrow":
+          return readArrow(file).rows.map((row) => ofAwkward(row).map((v) => (typeof v === "bigint" ? Number(v) : v)));
+        case "avro": {
+          const { fileSchema, records } = await decodeAvro(fs.readFileSync(file));
+          return records.map((record) => fileSchema.fields.map(({ name }) => record[name]));
+        }
+        case "sqlite":
+          return ofDatabase(new DatabaseSync(file, { readOnly: true }), "data");
+        case "sql": {
+          // SQLite takes the statements the script is made of
+          const db = new DatabaseSync(":memory:");
+          db.exec(text());
+          return ofDatabase(db, '"t"');
+        }
+        case "qvs": {
+          const table = text().split("LOAD * INLINE [\n")[1].split("\n] (Delimiter is ','")[0];
+          return Papa.parse(table.replaceAll("]]", "]"), { delimiter: "," }).data.slice(1);
+        }
+      }
+      throw new Error(`No reader for ${format}`);
+    }
+
+    test("Every format gives back every value, text that looks like a number or nothing too", async () => {
+      const asText = (rows, ofNull) => rows.map((row) => row.map((value) => (value === null ? ofNull : String(value))));
+      const expected = {
+        // Neither can tell a null from an empty text, when read by another program
+        csv: asText(AWKWARD_ROWS, ""),
+        qvs: asText(AWKWARD_ROWS, ""),
+        // XML can't hold a control character
+        xml: asText(AWKWARD_ROWS, null).map((row) => row.map((value) => value?.replace("\u0007", "\ufffd") ?? null)),
+        // A known gap: Excel's loses the control character, though the format can hold it
+        xlsx: AWKWARD_ROWS.map((row) => row.map((value) => (value === "bell\u0007" ? "bell" : value))),
+      };
+      for (const format of ["csv", "json", "yaml", "xml", "xlsx", "parquet", "arrow", "avro", "sqlite", "sql", "qvs"]) {
+        const rows = await rowsIn(format, await exportQvd(awkwardQvd, format));
+        assert.deepStrictEqual(rows, expected[format] ?? AWKWARD_ROWS, format);
+      }
+    });
+
     test("Every format writes a QVD's fields in file order, an integer-like name in its place", async () => {
       for (const format of ["csv", "json", "yaml", "xlsx", "parquet", "arrow", "sqlite", "sql", "qvs"]) {
         const names = await namesIn(format, await exportQvd(awkwardQvd, format));
@@ -2998,9 +3077,12 @@ suite("Exporter Test Suite", () => {
           ["Customer_Name", "Customer.Name"],
           ["x_y", "x,y"],
           ["it_s", "it's"],
+          "Code",
+          ["Long_ID", "Long ID"],
+          "Note",
         ]
       );
-      assert.strictEqual(records.length, 2);
+      assert.strictEqual(records.length, 3);
       assert.strictEqual(records[0].Order_Date, "2024-01-02");
       assert.strictEqual(records[1].na_me, null);
     });
@@ -3026,6 +3108,9 @@ suite("Exporter Test Suite", () => {
         "Customer.Name",
         "x_x002C_y",
         "it_x0027_s",
+        "Code",
+        "Long_x0020_ID",
+        "Note",
       ]);
       // A character XML 1.0 can't hold, even as a reference, is the replacement character
       assert.strictEqual(records[0].it_x0027_s._text, "bell�");
@@ -3094,10 +3179,10 @@ suite("Exporter Test Suite", () => {
 
       const script = fs.readFileSync(await exportQvd(awkwardQvd, "qvs"), "utf8").split("\n");
       const table = script.slice(script.indexOf("LOAD * INLINE [") + 1, script.indexOf("] (Delimiter is ',');"));
-      assert.strictEqual(table.length, 3);
+      assert.strictEqual(table.length, 4);
       // A ] doubled, so it doesn't end the table, and a value with the delimiter quoted, not made a space
-      assert.strictEqual(table[0], 'Region,2020,2019,Order Date,%Key,na"me,Size [cm]],Ölstuga,Customer.Name,"x,y",it\'s');
-      assert.strictEqual(table[1], 'North,1,2,2024-01-02,k1,q"uote,x]]y,ö,Cust 1,"a,b",bell\u0007');
+      assert.strictEqual(table[0], 'Region,2020,2019,Order Date,%Key,na"me,Size [cm]],Ölstuga,Customer.Name,"x,y",it\'s,Code,Long ID,Note');
+      assert.strictEqual(table[1], 'North,1,2,2024-01-02,k1,q"uote,x]]y,ö,Cust 1,"a,b",bell\u0007,007,12345678901234567890,');
     });
 
     test("A QVD with no rows keeps its fields in every format that holds them", async () => {
