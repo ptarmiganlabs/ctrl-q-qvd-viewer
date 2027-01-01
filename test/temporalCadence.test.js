@@ -270,6 +270,9 @@ suite("Calendar cadence, gaps and trends (#169)", function () {
       assert.strictEqual(shown(workweek.step(day("2024-01-05"), 1)), "2024-01-08");
       assert.strictEqual(shown(workweek.step(day("2024-01-08"), -1)), "2024-01-05");
       assert.strictEqual(shown(sundayToThursday.step(day("2024-01-04"), 1)), "2024-01-07");
+      assert.strictEqual(shown(UNITS.month.step(day("2024-01-01"), 1)), "2024-02-01");
+      assert.strictEqual(shown(UNITS.month.step(day("2024-01-15"), 1)), "2024-02-15");
+      assert.strictEqual(shown(UNITS.month.step(day("2024-03-01"), -1)), "2024-02-01");
       assert.strictEqual(shown(UNITS.month.step(day("2024-01-31"), 1)), "2024-02-29");
       assert.strictEqual(shown(UNITS.month.step(day("2024-03-31"), -1)), "2024-02-29");
       assert.strictEqual(shown(UNITS.quarter.step(day("2024-11-30"), 1)), "2025-02-28");
