@@ -16,6 +16,7 @@ const sets = path.join(lego, "sets.qvd");
 let vscode;
 let QvdEditorProvider;
 let QvdReader;
+let readLanes;
 let createCopies;
 let createPageServer;
 let describeFailure;
@@ -84,7 +85,7 @@ suite("Shown Version Test Suite", () => {
     this.timeout(60_000);
     vscode = await import("vscode");
     ({ default: QvdEditorProvider, LOADING_PAGE_MS } = await import("../src/qvdEditorProvider.mjs"));
-    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
+    ({ default: QvdReader, readLanes } = await import("../src/qvdReader.mjs"));
     ({ createCopies } = await import("../src/versionCopies.mjs"));
     ({ createPageServer } = await import("../src/webview/pageServer.mjs"));
     ({ describeFailure } = await import("../src/webview/readFailure.mjs"));
@@ -842,10 +843,29 @@ suite("Shown Version Test Suite", () => {
       let next = fs.readFileSync(sets);
       files.set("profiled", () => next);
       const panel = await editorOn(files.uri(workingCopy(), "profiled"));
-      const profiling = panel.send({ command: "profileFields", fieldNames: ["set_num", "name"] });
-      next = fs.readFileSync(colors);
-      await panel.send({ command: "retry" });
-      await profiling;
+      // Profiling runs in the queue of large reads, which here keeps its results back until the
+      // page is made again: however fast either is, the results are always the later
+      const replaced = later();
+      const { run } = readLanes.large;
+      let results;
+      readLanes.large.run = (task, options) =>
+        run(async () => {
+          results = await task();
+          await replaced.promise;
+          return results;
+        }, options);
+      try {
+        const profiling = panel.send({ command: "profileFields", fieldNames: ["set_num", "name"] });
+        next = fs.readFileSync(colors);
+        await panel.send({ command: "retry" });
+        replaced.resolve();
+        await profiling;
+      } finally {
+        replaced.resolve();
+        readLanes.large.run = run;
+      }
+      assert.deepStrictEqual(results.fields.map(({ totalRows }) => totalRows), [11673, 11673], "the first copy was profiled");
+      assert.strictEqual(panel.pages.length, 2);
       assert.ok(!panel.messages.some(({ command }) => command.startsWith("profiling")), "nothing is told");
       assert.strictEqual(panel.messages.at(-1).busy, null);
     });
