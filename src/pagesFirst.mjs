@@ -28,7 +28,7 @@ export const MAX_HOLD_MS = 3000;
  * Give the event loop a turn
  * @returns {Promise<void>} Resolves on the next turn
  */
-function eventLoopTurn() {
+export function eventLoopTurn() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
