@@ -184,6 +184,8 @@
     "pretest": "npm run lint",
     "test": "vscode-test",
     "test:unit": "node test/runUnit.mjs",
+    "test:coverage": "c8 --include \"src/**\" --reporter text --reporter html --reports-dir coverage/unit node test/runUnit.mjs --zone UTC",
+    "test:coverage:vscode": "vscode-test --label stable --coverage --coverage-output coverage/vscode --coverage-reporter text --coverage-reporter html",
     "lint": "eslint ."
   },
   "devDependencies": {
