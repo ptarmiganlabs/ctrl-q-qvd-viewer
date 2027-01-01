@@ -2,38 +2,21 @@ import os from "os";
 import { pagesFirst } from "./pagesFirst.mjs";
 
 /**
- * Keeps QVD reads, and what their callers do with the rows, inside the
- * extension host's memory, which every extension shares.
+ * Keeps QVD reads, and what is made from their rows, inside the extension host's
+ * memory, which every extension shares.
  *
- * qvdjs refuses a read that won't fit with a catchable error, but it prices
- * only its own read, and checks it against the whole heap. Three things cost
- * more than that: the row objects QvdReader builds from qvdjs's rows, what a
- * caller builds from them in turn (an export's file, profiling's statistics),
- * and the rows of earlier reads that callers still hold. A read qvdjs approved
- * could then abort the extension host, taking every extension with it.
+ * qvdjs refuses a read that won't fit with a catchable error, but it prices only its
+ * own read, and checks it against the whole heap. What the viewer builds from the rows
+ * costs more than that: a page's values, a view's order of rows, an export's chunks and
+ * dictionaries, and profiling's distinct values. Work qvdjs approved could then abort
+ * the extension host, taking every extension with it.
  *
- * So each read hands qvdjs a smaller budget: qvdjs's own, less the heap that
- * held rows have booked here, and less what this read will add on top of
- * qvdjs's estimate. A read that won't fit is then refused, catchably, before it
- * reads any rows. qvdjs's budget itself comes from qvdjs (see QvdReader), so
- * that a container's memory limit binds here as it binds there. What a caller
- * builds is declared by the caller: each exporter declares its own cost, and
- * the profiler its own.
+ * So each piece of work books the heap it needs here first, against qvdjs's budget less
+ * what others have booked, and is refused, catchably, when it won't fit. qvdjs's budget
+ * itself comes from qvdjs (see budgetFor() in qvdReader.mjs), so that a container's
+ * memory limit binds here as it binds there. What an export builds is declared by its
+ * exporter.
  */
-
-/**
- * The smallest factor handed to qvdjs. Zero would switch its check off.
- */
-const MINIMUM_FACTOR = 1e-6;
-
-/**
- * Heap a read needs beyond qvdjs's estimate, per cell, for the row objects.
- * Building them a row at a time and letting qvdjs's row go needed 5.8 bytes per
- * cell more than the estimate: chicago_taxi_rides_2016_03.qvd, 1,975,108 rows of
- * 20 fields, which qvdjs estimates at 457 MiB, ran out of heap at 660 MiB and
- * fitted in 675 MiB. The other test files needed less.
- */
-export const CONVERSION_BYTES_PER_CELL = 12;
 
 /**
  * Heap the rows hold once read, per cell: the row objects and their values.
@@ -41,46 +24,6 @@ export const CONVERSION_BYTES_PER_CELL = 12;
  * The text the rows keep alive is booked on top, from the file's header.
  */
 export const HELD_BYTES_PER_CELL = 32;
-
-/**
- * Heap a read for dates needs per distinct value of a field that may hold dates, as
- * it finds them: a Date, 32 bytes, and its entry in the map that finds them, up to 43
- * bytes while the map grows. Measured on a million distinct timestamps.
- */
-export const DATE_BYTES_PER_VALUE = 96;
-
-/**
- * Heap the rows of a read for dates hold per distinct date: its Date, 32 bytes.
- */
-export const HELD_BYTES_PER_DATE = 48;
-
-/**
- * Heap a read for dates needs for the Dates of its date fields, at most
- * Which fields hold dates is known only once the rows are read, so every field that
- * may is priced: all but those tagged $text, whose values are all text, never a date.
- * @param {Array<{symbols: number, tags: Array<string>}>} fields - The header's fields
- * @param {number} rows - Rows the read returns
- * @returns {number} Bytes
- */
-export function dateValueBytes(fields, rows) {
-  let values = 0;
-  for (const field of fields) {
-    if (!field.tags.includes("$text")) {
-      values += Math.min(field.symbols, rows);
-    }
-  }
-  return values * DATE_BYTES_PER_VALUE;
-}
-
-/**
- * Heap a string costs besides its characters, and per character at most: text
- * outside Latin-1 takes two bytes a character.
- */
-const STRING_HEADER_BYTES = 16;
-const BYTES_PER_TEXT_CHAR = 2;
-
-// Rows looked at for the share of each field's values that are text
-const SAMPLED_ROWS = 1000;
 
 // Cells an export's pricing looks at between yields to the event loop: a few milliseconds
 export const CELLS_PER_YIELD = 1000000;
@@ -95,13 +38,11 @@ export function nextTurn(signal) {
   return pagesFirst.nextTurn(signal);
 }
 
-// Heap booked by rows callers still hold
+// Heap booked and still held
 let booked = 0;
 // The bookings still held, by the number each was given when it was made
 const bookings = new Map();
 let lastBooking = 0;
-// Rows a caller drops without releasing them are let go when they are collected
-const unreleased = new FinalizationRegistry((release) => release());
 // qvdjs's budget, once a read has asked it: the heap limit and any container limit don't change
 let qvdjsBudget = null;
 
@@ -147,7 +88,7 @@ export function knownBudget() {
 }
 
 /**
- * Heap booked by rows that callers still hold
+ * Heap booked and still held
  * @returns {number} Bytes
  */
 export function bookedBytes() {
@@ -164,9 +105,8 @@ export function bookingMark() {
 
 /**
  * Heap booked since a mark and still held
- * A booking made before the mark doesn't count, even when it is let go meanwhile, as
- * rows another caller dropped are once they are collected: whatever a caller does
- * after taking the mark is all that moves it.
+ * A booking made before the mark doesn't count, even when it is let go meanwhile:
+ * whatever a caller does after taking the mark is all that moves it.
  * @param {number} mark - As bookingMark() gave it
  * @returns {number} Bytes
  */
@@ -181,12 +121,11 @@ export function bookedSince(mark) {
 }
 
 /**
- * Book heap for rows a caller holds, until release() is called or the rows are collected
+ * Book heap for what a caller holds, until release() is called
  * @param {number} bytes - Heap to book
- * @param {object} [rows] - The rows, so that dropping them releases the booking too
  * @returns {function(): void} release: ends the booking; calling it again does nothing
  */
-export function bookHeap(bytes, rows) {
+export function bookHeap(bytes) {
   let released = false;
   booked += bytes;
   const number = ++lastBooking;
@@ -196,12 +135,8 @@ export function bookHeap(bytes, rows) {
       released = true;
       booked -= bytes;
       bookings.delete(number);
-      unreleased.unregister(release);
     }
   };
-  if (rows) {
-    unreleased.register(rows, release, release);
-  }
   return release;
 }
 
@@ -218,75 +153,6 @@ export function tryBookHeap(bytes, budget = knownBudget()) {
     return { leftBytes: Math.max(0, left) };
   }
   return { release: bookHeap(bytes) };
-}
-
-/**
- * The memorySafetyFactor to read with
- * qvdjs's own budget, less the heap held rows have booked and what this read
- * adds beyond qvdjs's estimate.
- * @param {number} extraBytes - Heap the read needs beyond qvdjs's estimate
- * @param {Budget} budget - qvdjs's budget
- * @param {number} [held] - Heap already booked; read from the ledger when left out
- * @returns {number} Fraction of qvdjs's budget the read may use: above zero,
- *   and at most qvdjs's own factor
- */
-export function memorySafetyFactorFor(extraBytes, budget, held = bookedBytes()) {
-  const allowed = budget.factor * budget.bytes - held - extraBytes;
-  return Math.min(budget.factor, Math.max(MINIMUM_FACTOR, allowed / budget.bytes));
-}
-
-/**
- * The share of each field's values that are text, from rows spread through those read
- * A field whose values are numbers keeps no text alive, however many bytes its
- * symbols take on disk: the row objects hold its numbers.
- * @param {Array<Object>} rows - The rows, as objects
- * @param {Array<string>} columns - Their fields
- * @returns {Map<string, number>} Each field's share of text among its values that
- *   aren't null, from 0 to 1; 0 for a field with none
- */
-export function textShares(rows, columns) {
-  const step = Math.max(1, Math.floor(rows.length / SAMPLED_ROWS));
-  const shares = new Map();
-  for (const column of columns) {
-    let values = 0;
-    let texts = 0;
-    for (let i = 0; i < rows.length; i += step) {
-      const value = rows[i][column];
-      if (value !== null && value !== undefined) {
-        values++;
-        if (typeof value === "string") {
-          texts++;
-        }
-      }
-    }
-    shares.set(column, values > 0 ? texts / values : 0);
-  }
-  return shares;
-}
-
-/**
- * Heap the text that rows keep alive costs, from the file's header
- * Each field's distinct values are its symbols: rows can keep at most one per
- * row alive, or all of them, and each costs about its size on disk in
- * characters, plus a string's header. Only the share of them that is text
- * counts.
- * @param {Array<{name?: string, symbols: number, bytes: number}>} fields - Each
- *   field's name, symbol count and the bytes of its symbol area, from the header
- * @param {number} rows - Rows read
- * @param {Map<string, number>} [shares] - Each field's share of text, from
- *   textShares(); without it, every field counts as text
- * @returns {number} Bytes, whole: bookings stay exact when they are added and taken away
- */
-export function heldTextBytes(fields, rows, shares) {
-  let bytes = 0;
-  for (const field of fields) {
-    const share = shares ? shares.get(field.name) ?? 1 : 1;
-    if (field.symbols > 0 && share > 0) {
-      const alive = Math.min(field.symbols, rows) * share;
-      bytes += alive * ((field.bytes / field.symbols) * BYTES_PER_TEXT_CHAR + STRING_HEADER_BYTES);
-    }
-  }
-  return Math.ceil(bytes);
 }
 
 /**
@@ -406,47 +272,20 @@ export function describeExportRefusal(formatLabel, rows, neededBytes, leftBytes,
 }
 
 /**
- * A read refused for memory, as QvdReader reports it
+ * A read refused for memory
  * @typedef {object} Refusal
  * @property {number} rows - Rows asked for
  * @property {number} totalRows - Rows in the file
  * @property {number} fitRows - Rows qvdjs says would fit, or 0 when none does
- * @property {boolean} forCaller - Whether the rows alone would have fit: what the
- *   caller builds from them is what doesn't
- * @property {number} neededBytes - Heap the caller said it builds from the rows
- * @property {number} leftBytes - Heap left for that once the rows are read, when forCaller
+ * @property {boolean} forCaller - Whether what is made from the rows, such as a sort of
+ *   them, is what doesn't fit, rather than the rows themselves
  * @property {boolean} othersHold - Whether what other reads in progress hold is why:
  *   the read fits once they finish
  */
 
 /**
- * Whether a read qvdjs refused would have fit without what the caller builds from its rows
- * @param {object} check - qvdjs's check of the read, from its refusal
- * @param {{leftBytes: number, readBytes: number, callerBytes: number}} priced -
- *   leftBytes: heap left for the read at its turn; readBytes: what the read adds
- *   beyond qvdjs's estimate, the caller's work aside; callerBytes: the caller's work
- * @returns {{forCaller: boolean, neededBytes: number, leftBytes: number}} What QvdReader adds to the refusal
- */
-export function pricingOfRefusal(check, { leftBytes, readBytes, callerBytes }) {
-  const estimate = check?.estimate;
-  if (!estimate || !(callerBytes > 0)) {
-    return { forCaller: false, neededBytes: callerBytes, leftBytes: 0 };
-  }
-  // qvdjs counts its external memory against a container's limit, not against the heap
-  const rowsNeed =
-    (Number(estimate.heapBytes) || 0) +
-    (check.budget?.bound === "process" ? Number(estimate.externalBytes) || 0 : 0) +
-    readBytes;
-  return {
-    forCaller: rowsNeed <= leftBytes,
-    neededBytes: callerBytes,
-    leftBytes: Math.max(0, leftBytes - rowsNeed),
-  };
-}
-
-/**
- * The refusal in what qvdjs threw, if it refused a read for memory
- * @param {Error} error - What qvdjs threw, with the pricing QvdReader adds to a refusal
+ * The refusal in an error, if it refused a read for memory
+ * @param {Error} error - What qvdjs threw, or the viewer's own refusal, whose pricing says forCaller
  * @returns {Refusal|null} The refusal, or null when this isn't a memory refusal
  */
 export function memoryRefusalOf(error) {
@@ -455,14 +294,11 @@ export function memoryRefusalOf(error) {
     return null;
   }
   const totalRows = Number(context.totalRows) || 0;
-  const pricing = error.pricing ?? {};
   return {
     rows: Number(context.maxRows) || totalRows,
     totalRows,
     fitRows: Number(context.recommendedMaxRows) || 0,
-    forCaller: pricing.forCaller === true,
-    neededBytes: Number(pricing.neededBytes) || 0,
-    leftBytes: Number(pricing.leftBytes) || 0,
+    forCaller: error.pricing?.forCaller === true,
     // qvdjs 4.1 counts the reads in progress against each other, and says when they are why
     othersHold: context.reservationsAreTheReason === true,
   };
@@ -549,29 +385,4 @@ export function describeViewRefusal({ what, neededBytes, leftBytes }, { onComput
     `${what} needs about ${size(neededBytes)} of memory, and about ${size(leftBytes)} is left ` +
     `${onComputer ? "on this computer" : "in what VS Code gives its extensions"}.`
   );
-}
-
-/**
- * Say why a read was refused when its rows fit, and what is built from them doesn't
- * @param {Refusal} refusal - The refusal
- * @returns {string} The message
- */
-export function describeCallerRefusal(refusal) {
-  return (
-    `Reading the rows fits, but what is made from them needs about ${size(refusal.neededBytes)} ` +
-    `of memory, and about ${size(refusal.leftBytes)} is left in what VS Code gives its extensions.`
-  );
-}
-
-/**
- * Say why qvdjs refused a read for memory
- * @param {Error} error - What qvdjs threw
- * @returns {string|null} The message, or null when this isn't a memory refusal
- */
-export function describeMemoryRefusal(error) {
-  const refusal = memoryRefusalOf(error);
-  if (!refusal) {
-    return null;
-  }
-  return refusal.forCaller && !refusal.othersHold ? describeCallerRefusal(refusal) : describeReadRefusal(refusal);
 }

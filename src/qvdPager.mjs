@@ -201,7 +201,7 @@ function pageRefusal({ offset, rows, totalRows, neededBytes, leftBytes, othersHo
  * @throws {Error} What reading the header throws
  */
 export async function openPager(filePath, { signal, heldBytes = HELD_BYTES, locale } = {}) {
-  // As QvdReader.read() does: qvdjs resolves links before it checks the file is in
+  // qvdjs resolves links before it checks the file is in
   // the directory it may read, so that directory is the real path's
   return await pagesFirst.first(async () => {
     const realFilePath = await realpath(filePath).catch(() => filePath);
@@ -409,7 +409,7 @@ export class Pager {
         name: "QvdValidationError",
         context: { reason: "memory", maxRows: header.rowCount, totalRows: header.rowCount, recommendedMaxRows: 0 },
         // Not the rows the grid shows: what is made from them
-        pricing: { forCaller: true, neededBytes, leftBytes: booked.leftBytes },
+        pricing: { forCaller: true },
         view: { what, neededBytes, leftBytes: booked.leftBytes },
       });
     }

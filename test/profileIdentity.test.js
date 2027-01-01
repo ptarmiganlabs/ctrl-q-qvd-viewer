@@ -2,8 +2,8 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { readRows } = require("./readRows");
 
-let QvdReader;
 let QvdDataFrame;
 let QvdDual;
 let legacy;
@@ -92,17 +92,6 @@ function awkwardRows(count) {
     ]);
   }
   return { rows, columns: ["Amount", "Day", "Code", "2023", "Orders.Region", "Mostly empty", "Formatted"] };
-}
-
-/**
- * Read every row of a QVD, with its header
- * @param {string} file - The QVD
- * @returns {Promise<{data: Array<Object>, metadata: object}>} The rows and the header
- */
-async function readAll(file) {
-  const result = await new QvdReader().read(file, 0);
-  assert.strictEqual(result.error, null);
-  return result;
 }
 
 /**
@@ -477,7 +466,7 @@ async function qvdFieldsOf(file, metadata) {
  * @param {object} [options] - profileFile()'s options
  */
 async function assertProfilesAsReference(file, options = {}) {
-  const { data, metadata } = await readAll(file);
+  const { data, metadata } = await readRows(file);
   const qvd = await qvdFieldsOf(file, metadata);
   for (const { name } of metadata.fields) {
     const expected = referenceProfile(data, [name], qvd).fields[0];
@@ -490,7 +479,6 @@ suite("Profiling Identity Test Suite", function () {
   this.timeout(120000);
 
   suiteSetup(async () => {
-    QvdReader = await require("../src/qvdReader.cjs");
     ({ QvdDataFrame, QvdDual } = await import("qvdjs"));
     legacy = await import("./legacyProfiler/qvdProfiler.mjs");
     legacyStatistics = await import("./legacyProfiler/qvdStatistics.mjs");
@@ -524,7 +512,7 @@ suite("Profiling Identity Test Suite", function () {
   suite("Reading a QVD a chunk at a time", () => {
     test("The scan shows each row's value as a read of every row does", async () => {
       for (const file of [crafted, path.join(testData, "lego", "sets.qvd")]) {
-        const { data, metadata } = await readAll(file);
+        const { data, metadata } = await readRows(file);
         for (const field of metadata.fields) {
           const shown = [];
           await columnScan.scanColumn({
@@ -569,7 +557,7 @@ suite("Profiling Identity Test Suite", function () {
 
     test("Several fields are profiled one after another, each as on its own", async () => {
       const file = path.join(testData, "lego", "sets.qvd");
-      const { data, metadata } = await readAll(file);
+      const { data, metadata } = await readRows(file);
       const fields = ["name", "year", "num_parts"];
 
       const actual = await profiler.profileFile(file, fields);
@@ -579,7 +567,7 @@ suite("Profiling Identity Test Suite", function () {
 
     test("A field the file doesn't have is profiled as a field of nulls", async () => {
       const file = path.join(testData, "lego", "colors.qvd");
-      const { data } = await readAll(file);
+      const { data } = await readRows(file);
 
       const actual = await profiler.profileFile(file, ["No such field"]);
 
@@ -909,7 +897,7 @@ suite("Profiling Identity Test Suite", function () {
 
     test("Profiling the file's fields answers with their results", async () => {
       const file = path.join(testData, "lego", "themes.qvd");
-      const { data, metadata } = await readAll(file);
+      const { data, metadata } = await readRows(file);
 
       const answer = await profileThroughHandler(file, ["name", "parent_id"]);
 

@@ -1,12 +1,13 @@
 const assert = require("assert");
-const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { askBudget } = require("./readRows");
 
 // Import the guard, the reader, the exporters, the profiler and the message handler
 let guard;
-let toRowObjects;
+let failedRead;
 let readLanes;
+let openPager;
 let QvdReader;
 let DataExporter;
 let QvdDataFrame;
@@ -18,7 +19,6 @@ const root = path.join(__dirname, "..");
 const colors = path.join(root, "test-data", "lego", "colors.qvd");
 const sets = path.join(root, "test-data", "lego", "sets.qvd");
 const inventoryParts = path.join(root, "test-data", "lego", "inventory_parts.qvd");
-const stockholm = path.join(root, "test-data", "stockholm_temp", "stockholm_temp.qvd");
 
 /**
  * An error shaped like qvdjs's memory refusal
@@ -56,55 +56,23 @@ function settledWithin(promise, ms) {
   ]);
 }
 
-/**
- * Wait until a condition holds
- * @param {function(): boolean} condition - The condition
- * @param {number} [ms=5000] - How long to wait at most
- * @returns {Promise<void>} Resolves once it holds; rejects if it doesn't in time
- */
-async function until(condition, ms = 5000) {
-  const deadline = Date.now() + ms;
-  while (!condition()) {
-    if (Date.now() > deadline) {
-      throw new Error("Timed out waiting for a condition");
-    }
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
-
 suite("Memory Guard Test Suite", () => {
   // Load the modules before running tests
   suiteSetup(async () => {
     // Import the ESM modules
     guard = await import("../src/memoryGuard.mjs");
-    ({ toRowObjects, readLanes, default: QvdReader } = await import("../src/qvdReader.mjs"));
+    ({ failedRead, readLanes, default: QvdReader } = await import("../src/qvdReader.mjs"));
     ({ default: DataExporter } = await import("../src/exporters/index.mjs"));
     ({ QvdDataFrame } = await import("qvdjs"));
     ({ profileReadFailure } = await import("../src/webview/messageHandler.mjs"));
+    ({ openPager } = await import("../src/qvdPager.mjs"));
     exportRun = await import("../src/exportRun.mjs");
     ({ arraySource } = await import("../src/exportSource.mjs"));
   });
 
-  test("With nothing held and nothing added, qvdjs keeps its own factor", () => {
-    assert.strictEqual(guard.memorySafetyFactorFor(0, { bytes: 4e9, factor: 0.8 }, 0), 0.8);
-  });
-
-  test("Held rows and what the read adds come off qvdjs's budget", () => {
-    // 0.8 of 4 GB, less 1 GB held and 1 GB added, is 1.2 GB: 0.3 of the budget
-    const factor = guard.memorySafetyFactorFor(1e9, { bytes: 4e9, factor: 0.8 }, 1e9);
-    assert.ok(Math.abs(factor - 0.3) < 1e-12);
-  });
-
-  test("A budget used up still gives a factor above zero, which would switch qvdjs's check off", () => {
-    const factor = guard.memorySafetyFactorFor(5e9, { bytes: 4e9, factor: 0.8 }, 0);
-    assert.ok(factor > 0);
-    assert.ok(factor < 1e-5);
-  });
-
   test("qvdjs's own budget is what reads are priced against", async () => {
-    const read = await new QvdReader().read(colors, 1);
-    read.release();
-    const budget = guard.knownBudget();
+    const budget = await askBudget(colors);
+    assert.deepStrictEqual(guard.knownBudget(), budget);
     // Its default factor, and the heap or container limit it budgets against
     assert.strictEqual(budget.factor, 0.8);
     assert.ok(budget.bytes > 64 * 1024 * 1024);
@@ -155,13 +123,13 @@ suite("Memory Guard Test Suite", () => {
     });
     const refusal = guard.memoryRefusalOf(error);
     assert.strictEqual(refusal.othersHold, true);
-    const message = guard.describeMemoryRefusal(error);
+    const message = failedRead(error).error;
     assert.ok(message.startsWith("Reading 100 of this QVD's 1,000 rows doesn't fit while an export"), message);
     assert.ok(message.endsWith("It fits once that has finished."), message);
-    // Without the flag, the same refusal is about what the caller builds
+    // Without the flag, it is about the memory VS Code gives its extensions
     delete error.context.reservationsAreTheReason;
     assert.strictEqual(guard.memoryRefusalOf(error).othersHold, false);
-    assert.ok(guard.describeMemoryRefusal(error).startsWith("Reading the rows fits"));
+    assert.ok(failedRead(error).error.includes("rows needs more memory than VS Code gives its extensions"));
   });
 
   test("A page check refused only for what other reads hold is told from its answer", () => {
@@ -181,13 +149,8 @@ suite("Memory Guard Test Suite", () => {
   });
 
   test("The costs cover what was measured, with room to spare", () => {
-    // Reading every row of the taxi file needed 5.8 bytes per cell beyond qvdjs's estimate
-    assert.ok(guard.CONVERSION_BYTES_PER_CELL >= 5.8 * 2);
     // Read rows held up to 25 bytes per cell
     assert.ok(guard.HELD_BYTES_PER_CELL >= 25 * 1.25);
-    // A read for dates built a Date of 32 bytes and a map entry of up to 43 per distinct value
-    assert.ok(guard.DATE_BYTES_PER_VALUE >= (32 + 43) * 1.25);
-    assert.ok(guard.HELD_BYTES_PER_DATE >= 32 * 1.5);
     // An Excel export needed 0.84 per cell in one chunk, and 10.5 per character of the
     // chunks it writes
     const excel = DataExporter.memoryCost("excel");
@@ -275,7 +238,6 @@ suite("Memory Guard Test Suite", () => {
     assert.strictEqual(guard.bookedSince(mark), 0);
     const later = guard.bookHeap(1000);
     assert.strictEqual(guard.bookedSince(mark), 1000);
-    // As rows another caller dropped are let go once they are collected
     earlier();
     assert.strictEqual(guard.bookedSince(mark), 1000);
     later();
@@ -295,52 +257,6 @@ suite("Memory Guard Test Suite", () => {
     assert.strictEqual(guard.bookedBytes(), before + 1000);
     booked.release();
     assert.strictEqual(guard.bookedBytes(), before);
-  });
-
-  test("Held text is priced by what the rows can keep alive", () => {
-    // A field of unique 2,000-byte values, and one of three short values
-    const fields = [
-      { symbols: 1000000, bytes: 2000 * 1000000 },
-      { symbols: 3, bytes: 30 },
-    ];
-    // 100 rows keep at most 100 of the unique values alive, and all three short ones
-    const window = guard.heldTextBytes(fields, 100);
-    assert.strictEqual(window, 100 * (2000 * 2 + 16) + 3 * (10 * 2 + 16));
-    // Every row keeps every value alive
-    const all = guard.heldTextBytes(fields, 1000000);
-    assert.strictEqual(all, 1000000 * (2000 * 2 + 16) + 3 * (10 * 2 + 16));
-    assert.strictEqual(guard.heldTextBytes([{ symbols: 0, bytes: 0 }], 10), 0);
-  });
-
-  test("Held text counts only the share of a field's values that is text", () => {
-    const fields = [
-      { name: "id", symbols: 1000, bytes: 5000 },
-      { name: "note", symbols: 1000, bytes: 100000 },
-      { name: "mixed", symbols: 1000, bytes: 10000 },
-    ];
-    const shares = new Map([
-      ["id", 0],
-      ["note", 1],
-      ["mixed", 0.5],
-    ]);
-    assert.strictEqual(
-      guard.heldTextBytes(fields, 1000, shares),
-      1000 * (100 * 2 + 16) + 500 * (10 * 2 + 16)
-    );
-  });
-
-  test("A field's share of text comes from its values, nulls aside", () => {
-    const rows = Array.from({ length: 5000 }, (_, i) => ({
-      id: i,
-      name: `Item ${i}`,
-      code: i % 2 === 0 ? "A1" : 7,
-      empty: null,
-    }));
-    const shares = guard.textShares(rows, ["id", "name", "code", "empty"]);
-    assert.strictEqual(shares.get("id"), 0);
-    assert.strictEqual(shares.get("name"), 1);
-    assert.ok(Math.abs(shares.get("code") - 0.5) < 0.01);
-    assert.strictEqual(shares.get("empty"), 0);
   });
 
   test("An export is priced by a chunk's cells and text, and what its reader holds", () => {
@@ -423,24 +339,6 @@ suite("Memory Guard Test Suite", () => {
     assert.ok(two.fixedBytes - one.fixedBytes >= fields.length * BYTES_PER_COLUMN_CHUNK);
   });
 
-  test("A read for an export that holds its text fields' distinct values prices them from the header", async () => {
-    // sets.qvd's name is tagged $text: 10,368 distinct values, taking 269,715 bytes
-    const header = await new QvdReader().readHeader(sets);
-    const name = header.metadata.fields.find((field) => field.name === "name");
-    assert.deepStrictEqual([name.noOfSymbols, name.length, name.tags.includes("$text")], [10368, 269715, true]);
-    const perValue = await new QvdReader().read(sets, 0, { bytesPerDistinctText: 1e6 });
-    assert.strictEqual(perValue.errorReason, "memory");
-    assert.strictEqual(perValue.refusal.forCaller, true);
-    assert.ok(perValue.refusal.neededBytes >= 10368 * 1e6);
-    const perByte = await new QvdReader().read(sets, 0, { bytesPerSymbolByte: 1e5 });
-    assert.strictEqual(perByte.errorReason, "memory");
-    assert.ok(perByte.refusal.neededBytes >= 269715 * 1e5);
-    // set_num, not tagged $text, is text too, but is priced once the rows are read
-    const read = await new QvdReader().read(sets, 0, { bytesPerDistinctText: 84, bytesPerSymbolByte: 1 });
-    assert.strictEqual(read.error, null);
-    read.release();
-  });
-
   test("An export's passes are priced outside the heap, against the computer's memory", () => {
     // A byte a distinct value of each field, for the census and for the reader
     assert.strictEqual(exportRun.exportOutsideBytesOf([{ symbols: 10 }, { symbols: 5 }]), 30);
@@ -514,36 +412,14 @@ suite("Memory Guard Test Suite", () => {
     );
   });
 
-  test("A refusal of what the caller builds is told apart from one of the rows", () => {
-    // qvdjs's estimate of 1 GB, 3 GB left, the row objects 0.5 GB: the rows fit, and 1.5 GB is left
-    const check = { estimate: { heapBytes: 1e9, externalBytes: 4e8 }, budget: { bound: "heap" } };
-    assert.deepStrictEqual(
-      guard.pricingOfRefusal(check, { leftBytes: 3e9, readBytes: 5e8, callerBytes: 6e9 }),
-      { forCaller: true, neededBytes: 6e9, leftBytes: 1.5e9 }
-    );
-    // With 1 GB left, the rows don't fit either
-    assert.strictEqual(
-      guard.pricingOfRefusal(check, { leftBytes: 1e9, readBytes: 5e8, callerBytes: 6e9 }).forCaller,
-      false
-    );
-    // A container's limit counts qvdjs's external memory too
-    const container = { ...check, budget: { bound: "process" } };
-    assert.strictEqual(
-      guard.pricingOfRefusal(container, { leftBytes: 1.7e9, readBytes: 5e8, callerBytes: 6e9 }).forCaller,
-      false
-    );
-    // Without a caller's cost, it is the rows
-    assert.strictEqual(guard.pricingOfRefusal(check, { leftBytes: 3e9, readBytes: 0, callerBytes: 0 }).forCaller, false);
-  });
-
   test("Profile says what didn't fit, and offers no rows", () => {
-    const refusal = { rows: 1975108, totalRows: 1975108, fitRows: 800000, forCaller: false, neededBytes: 0, leftBytes: 0 };
+    const refusal = { rows: 1975108, totalRows: 1975108, fitRows: 800000, forCaller: false };
     assert.ok(profileReadFailure({ error: "x", refusal }).startsWith("Failed to read QVD: Reading all"));
     assert.ok(!profileReadFailure({ error: "x", refusal }).includes("would fit"));
   });
 
   test("A refused read of every row says how many rows would fit", () => {
-    const message = guard.describeMemoryRefusal(
+    const { error: message } = failedRead(
       memoryRefusal({ totalRows: 1975108, maxRows: 1975108, recommendedMaxRows: 836950 })
     );
     assert.ok(message.startsWith(`Reading all ${(1975108).toLocaleString()} rows`));
@@ -552,14 +428,14 @@ suite("Memory Guard Test Suite", () => {
   });
 
   test("A refused window names the rows asked for", () => {
-    const message = guard.describeMemoryRefusal(
+    const { error: message } = failedRead(
       memoryRefusal({ totalRows: 30000000, maxRows: 100000, recommendedMaxRows: 20000 })
     );
     assert.ok(message.startsWith(`Reading ${(100000).toLocaleString()} of this QVD's`));
   });
 
   test("When no row count fits, none is offered", () => {
-    const message = guard.describeMemoryRefusal(
+    const { error: message } = failedRead(
       memoryRefusal({ totalRows: 30000000, maxRows: 5000, recommendedMaxRows: 0 })
     );
     assert.ok(message.includes("It doesn't fit in the memory that is left."));
@@ -567,249 +443,13 @@ suite("Memory Guard Test Suite", () => {
   });
 
   test("Other errors aren't memory refusals", () => {
-    assert.strictEqual(guard.describeMemoryRefusal(new Error("ENOENT")), null);
+    assert.strictEqual(guard.memoryRefusalOf(new Error("ENOENT")), null);
     const option = Object.assign(new Error("maxRows must be a non-negative integer"), {
       name: "QvdValidationError",
       context: { reason: "option" },
     });
-    assert.strictEqual(guard.describeMemoryRefusal(option), null);
-    assert.strictEqual(guard.describeMemoryRefusal(undefined), null);
-  });
-
-  test("Row objects keep every row and field, and let qvdjs's rows go", async () => {
-    // Enough rows to span several chunks between yields
-    const columns = ["id", "name"];
-    const rows = Array.from({ length: 300000 }, (_, i) => [i, `Item ${i}`]);
-    const objects = await toRowObjects(rows, columns);
-
-    assert.strictEqual(objects.length, 300000);
-    assert.deepStrictEqual(objects[0], { id: 0, name: "Item 0" });
-    assert.deepStrictEqual(objects[299999], { id: 299999, name: "Item 299999" });
-    assert.ok(rows.every((row) => row === undefined));
-  });
-
-  test("Row objects convert numeric text and keep unusual field names", async () => {
-    const objects = await toRowObjects([["42", "abc", null]], ["__proto__", "text", "empty"]);
-
-    assert.strictEqual(objects[0].text, "abc");
-    assert.strictEqual(objects[0].empty, null);
-    // An own property, not the prototype
-    assert.ok(Object.prototype.hasOwnProperty.call(objects[0], "__proto__"));
-    assert.strictEqual(Object.getOwnPropertyDescriptor(objects[0], "__proto__").value, 42);
-  });
-
-  test("A conversion given up stops at the next chunk", async () => {
-    const rows = Array.from({ length: 300000 }, (_, i) => [i, `Item ${i}`]);
-    const controller = new AbortController();
-    controller.abort();
-
-    await assert.rejects(toRowObjects(rows, ["id", "name"], controller.signal), {
-      name: "AbortError",
-    });
-  });
-
-  test("A row limit or cost that isn't a count is refused, not read", async () => {
-    const reader = new QvdReader();
-    // qvdjs would read a null maxRows as every row
-    for (const maxRows of [null, -1, 1.5, "10", NaN]) {
-      const result = await reader.read(colors, maxRows);
-      assert.strictEqual(result.errorReason, "option", `maxRows ${String(maxRows)}`);
-      assert.deepStrictEqual(result.data, []);
-    }
-    const cost = await reader.read(colors, 10, { bytesPerCell: NaN });
-    assert.strictEqual(cost.errorReason, "option");
-    const chunk = await reader.read(colors, 10, { chunkRows: 1.5 });
-    assert.strictEqual(chunk.errorReason, "option");
-  });
-
-  test("A read's rows book their objects and text until released", async () => {
-    const header = await QvdDataFrame.readMetadata(colors, { allowedDir: path.dirname(colors) });
-    const fields = header.fields.map((field) => ({
-      name: field.fieldName,
-      symbols: Number(field.noOfSymbols),
-      bytes: Number(field.length),
-    }));
-    const result = await new QvdReader().read(colors, 0);
-    assert.strictEqual(result.error, null);
-
-    // Read in one step, so nothing else can change the total in between
-    const held = guard.bookedBytes();
-    result.release();
-    const shares = guard.textShares(result.data, result.columns);
-    assert.strictEqual(
-      held - guard.bookedBytes(),
-      135 * 4 * guard.HELD_BYTES_PER_CELL + guard.heldTextBytes(fields, 135, shares)
-    );
-    // colors.qvd's id field is numbers, and keeps no text alive
-    assert.strictEqual(shares.get("id"), 0);
-    assert.ok(guard.heldTextBytes(fields, 135, shares) < guard.heldTextBytes(fields, 135));
-  });
-
-  test("A read for dates books the Dates its rows hold", async () => {
-    const header = await QvdDataFrame.readMetadata(stockholm, { allowedDir: path.dirname(stockholm) });
-    const fields = header.fields.map((field) => ({
-      name: field.fieldName,
-      symbols: Number(field.noOfSymbols),
-      bytes: Number(field.length),
-    }));
-    const result = await new QvdReader().read(stockholm, 0, { dates: true });
-    assert.strictEqual(result.error, null);
-
-    const held = guard.bookedBytes();
-    result.release();
-    const rows = result.data.length;
-    const shares = guard.textShares(result.data, result.columns);
-    // One Date for each of the 98,543 days, and no text kept alive for them
-    assert.strictEqual(shares.get("date"), 0);
-    assert.strictEqual(
-      held - guard.bookedBytes(),
-      rows * 5 * guard.HELD_BYTES_PER_CELL +
-        guard.heldTextBytes(fields, rows, shares) +
-        98543 * guard.HELD_BYTES_PER_DATE
-    );
-  });
-
-  test("A read for dates prices a Date for each value of a field that may hold dates", () => {
-    const fields = [
-      { symbols: 5000, tags: ["$numeric", "$timestamp"] },
-      // Text alone holds no date
-      { symbols: 200, tags: ["$ascii", "$text"] },
-      { symbols: 30, tags: [] },
-    ];
-    // At most one Date for each row read
-    assert.strictEqual(guard.dateValueBytes(fields, 1000), (1000 + 30) * guard.DATE_BYTES_PER_VALUE);
-  });
-
-  test("A read for dates is refused when its Dates don't fit, as the same read without them isn't", async () => {
-    const reader = new QvdReader();
-    (await reader.read(colors, 1)).release();
-    const budget = guard.knownBudget();
-    const allowedDir = path.dirname(stockholm);
-    const { estimate, budget: checked } = await QvdDataFrame.checkRead(stockholm, { allowedDir, duals: "both" });
-    const header = await QvdDataFrame.readMetadata(stockholm, { allowedDir });
-    const fields = header.fields.map((field) => ({
-      symbols: Number(field.noOfSymbols),
-      tags: [].concat(field.tags?.String ?? []),
-    }));
-    const rows = header.rowCount;
-    const datesBytes = guard.dateValueBytes(fields, rows);
-    // What the read needs without its Dates, and half of what they add
-    const readBytes =
-      estimate.heapBytes +
-      (checked.bound === "process" ? estimate.externalBytes : 0) +
-      rows * 5 * guard.CONVERSION_BYTES_PER_CELL;
-    // Rows other tests dropped are released once they are collected, which can happen
-    // during the reads and leave them more room: then the reads are done again
-    for (let attempt = 1; ; attempt++) {
-      const booked = guard.bookedBytes();
-      const release = guard.bookHeap(budget.factor * budget.bytes - booked - readBytes - datesBytes / 2);
-      let withDates;
-      let withoutDates;
-      try {
-        withDates = await reader.read(stockholm, 0, { dates: true });
-        withDates.release();
-        withoutDates = await reader.read(stockholm, 0);
-        withoutDates.release();
-      } finally {
-        release();
-      }
-      if (guard.bookedBytes() === booked || attempt === 3) {
-        assert.strictEqual(withDates.errorReason, "memory");
-        assert.strictEqual(withoutDates.error, null);
-        break;
-      }
-    }
-  });
-
-  test("A read is refused while held rows have booked the heap", async () => {
-    const reader = new QvdReader();
-    (await reader.read(colors, 1)).release();
-    const release = guard.bookHeap(guard.knownBudget().bytes);
-    let refused;
-    try {
-      refused = await reader.read(colors, 10);
-    } finally {
-      release();
-    }
-    assert.strictEqual(refused.errorReason, "memory");
-    assert.ok(refused.error.includes("needs more memory than VS Code gives its extensions"));
-    // The rows themselves didn't fit
-    assert.strictEqual(refused.refusal.forCaller, false);
-
-    const read = await reader.read(colors, 10);
-    assert.strictEqual(read.data.length, 10);
-    assert.strictEqual(read.refusal, null);
-    read.release();
-  });
-
-  test("A read is refused when what the caller builds won't fit, and says so", async () => {
-    const result = await new QvdReader().read(inventoryParts, 0, { bytesPerCell: 1e6 });
-    assert.strictEqual(result.errorReason, "memory");
-    // The rows fit: what the caller builds from them is what doesn't
-    const { refusal } = result;
-    assert.strictEqual(refusal.forCaller, true);
-    assert.strictEqual(refusal.rows, refusal.totalRows);
-    assert.ok(refusal.neededBytes >= refusal.totalRows * 1e6);
-    assert.ok(refusal.leftBytes > 0 && refusal.leftBytes < guard.knownBudget().bytes);
-    assert.ok(result.error.startsWith("Reading the rows fits, but what is made from them needs about"));
-  });
-
-  test("A caller that builds from a few rows at a time is priced for those rows", async () => {
-    const reader = new QvdReader();
-    // At 1 MB a cell, every row of sets.qvd won't fit, and ten rows at a time do
-    const whole = await reader.read(sets, 0, { bytesPerCell: 1e6 });
-    assert.strictEqual(whole.errorReason, "memory");
-    const chunked = await reader.read(sets, 0, { bytesPerCell: 1e6, chunkRows: 10 });
-    assert.strictEqual(chunked.error, null);
-    assert.strictEqual(chunked.data.length, chunked.totalRows);
-    chunked.release();
-  });
-
-  test("A large read waits while the large lane is busy", async () => {
-    const reader = new QvdReader();
-    const lane = holdLane(readLanes.large);
-    let read;
-    try {
-      // What the caller builds puts this small file's read in the large lane
-      read = reader.read(sets, 0, { bytesPerCell: 4096 });
-      assert.strictEqual(await settledWithin(read, 300), "waiting");
-    } finally {
-      lane.free();
-    }
-    const result = await read;
-    assert.strictEqual(result.error, null);
-    assert.strictEqual(result.data.length, 11673);
-    result.release();
-    await lane.done;
-  });
-
-  test("A file rewritten while its read waits is priced again", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-rewritten-"));
-    const file = path.join(dir, "rewritten.qvd");
-    fs.copyFileSync(colors, file);
-    const reader = new QvdReader();
-    const lane = holdLane(readLanes.large);
-    let read;
-    try {
-      // Priced for colors.qvd's 540 cells, about a third of the budget goes to the
-      // caller's work, which puts the read in the large lane
-      const bytesPerCell = Math.floor(guard.knownBudget().bytes / 2000);
-      read = reader.read(file, 0, { bytesPerCell });
-      await until(() => readLanes.large.size === 2);
-      // sets.qvd has far more cells: priced again, the caller's work doesn't fit
-      fs.copyFileSync(sets, file);
-    } finally {
-      lane.free();
-    }
-    try {
-      const result = await read;
-      assert.strictEqual(result.errorReason, "memory");
-      assert.strictEqual(result.refusal.forCaller, true);
-      assert.strictEqual(result.refusal.totalRows, 11673);
-    } finally {
-      await lane.done;
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    assert.strictEqual(guard.memoryRefusalOf(option), null);
+    assert.strictEqual(guard.memoryRefusalOf(undefined), null);
   });
 
   test("A file's row count comes from its header", async () => {
@@ -817,83 +457,40 @@ suite("Memory Guard Test Suite", () => {
     await assert.rejects(new QvdReader().rowCount(path.join(root, "test-data", "missing.qvd")));
   });
 
-  test("Work that waits for the large reads starts once they are done", async () => {
-    const reader = new QvdReader();
+  test("A page doesn't wait for the large lane, and a sort does", async () => {
+    const pager = await openPager(sets);
     const lane = holdLane(readLanes.large);
-    let waited;
+    let sorted;
     try {
-      waited = reader.afterLargeReads();
-      assert.strictEqual(await settledWithin(waited, 100), "waiting");
+      assert.strictEqual((await pager.page({ offset: 0, limit: 10 })).rows.length, 10);
+      sorted = pager.page({ offset: 0, limit: 10, sort: { fieldIndex: 2, descending: true } });
+      assert.strictEqual(await settledWithin(sorted, 300), "waiting");
     } finally {
       lane.free();
     }
-    await waited;
-    await lane.done;
-  });
-
-  test("A small read doesn't wait for the large lane", async () => {
-    const reader = new QvdReader();
-    const lane = holdLane(readLanes.large);
     try {
-      const result = await reader.read(colors, 10);
-      assert.strictEqual(result.data.length, 10);
-      result.release();
+      assert.strictEqual((await sorted).rows[0][2], 2017);
     } finally {
-      lane.free();
+      await pager.close();
     }
     await lane.done;
   });
 
-  test("A read whose editor is closed is given up", async () => {
-    const controller = new AbortController();
-    controller.abort();
-    const result = await new QvdReader().read(colors, 10, { signal: controller.signal });
-
-    assert.strictEqual(result.errorReason, "aborted");
-    assert.deepStrictEqual(result.data, []);
-  });
-
-  test("A read waiting for its lane is given up when its editor closes", async () => {
-    const reader = new QvdReader();
+  test("A page waiting for its lane is given up at once", async () => {
+    const pager = await openPager(colors);
     const lane = holdLane(readLanes.small);
     try {
       const controller = new AbortController();
-      const read = reader.read(colors, 10, { signal: controller.signal });
-      // Once it has read its header and joined the lane
-      await until(() => readLanes.small.size === 2);
+      const page = pager.page({ offset: 0, limit: 10, signal: controller.signal });
+      assert.strictEqual(readLanes.small.size, 2);
       controller.abort();
-
-      const result = await read;
-      assert.strictEqual(result.errorReason, "aborted");
+      await assert.rejects(page, { name: "AbortError" });
       // Given up while it waited, it leaves the lane at once
       assert.strictEqual(readLanes.small.size, 1);
     } finally {
       lane.free();
+      await pager.close();
     }
     await lane.done;
-  });
-
-  test("Reads asked for at once all complete", async () => {
-    const reader = new QvdReader();
-    const results = await Promise.all([
-      reader.read(colors, 10),
-      reader.read(colors, 0),
-      reader.read(colors, 20),
-    ]);
-
-    assert.deepStrictEqual(
-      results.map((result) => result.data.length),
-      [10, 135, 20]
-    );
-    assert.ok(results.every((result) => result.error === null && result.errorReason === null));
-    results.forEach((result) => result.release());
-  });
-
-  test("A failed read says which kind of qvdjs error it was", async () => {
-    const reader = new QvdReader();
-    const result = await reader.read(path.join(root, "test-data", "misc", "damaged.qvd"), 10);
-
-    assert.strictEqual(result.errorName, "QvdCorruptedError");
-    assert.ok(result.error.length > 0);
   });
 });

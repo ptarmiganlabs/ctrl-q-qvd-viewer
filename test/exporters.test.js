@@ -11,6 +11,7 @@ const yaml = require("js-yaml");
 const xmljs = require("xml-js");
 const { buildOptions } = require("../esbuild.js");
 const { parquetAnnotations, parquetFooter, readParquet } = require("./parquetFile.js");
+const { findDateColumns, readRows, toRowObjects } = require("./readRows");
 
 // Import exporter modules
 let arrow;
@@ -32,10 +33,6 @@ let QvdDual;
 let dateToQlikSerial;
 let qlikSerialToDate;
 let CalendarDate;
-let findDateColumns;
-let toRowObjects;
-// QvdReader is async because it's a CJS wrapper around ESM
-let QvdReader;
 let outputDir;
 
 /**
@@ -386,9 +383,6 @@ suite("Exporter Test Suite", () => {
     ({ default: DataExporter } = await import("../src/exporters/index.mjs"));
     ({ QvdDataFrame, QvdDual, dateToQlikSerial, qlikSerialToDate } = await import("qvdjs"));
     ({ CalendarDate } = await import("../src/cellValue.mjs"));
-    ({ findDateColumns } = await import("../src/qvdDates.mjs"));
-    ({ toRowObjects } = await import("../src/qvdReader.mjs"));
-    QvdReader = await require("../src/qvdReader.cjs");
     outputDir = fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-export-"));
   });
 
@@ -852,8 +846,7 @@ suite("Exporter Test Suite", () => {
 
   test("CSV export - a QVD comes out as the CSV it was made from", async () => {
     const legoDir = path.join(__dirname, "..", "test-data", "lego");
-    const result = await new QvdReader().read(path.join(legoDir, "colors.qvd"), 0);
-    assert.strictEqual(result.error, null);
+    const result = await readRows(path.join(legoDir, "colors.qvd"));
 
     const exported = Papa.parse(
       await exportCsvText(result.data, "colors.csv", { fields: result.columns }),
@@ -1300,8 +1293,7 @@ suite("Exporter Test Suite", () => {
     await new QvdDataFrame([[1, 2 ** 53], [2, 1e19]], ["id", "big"]).toQvd(qvdPath, {
       allowedDir: outputDir,
     });
-    const result = await new QvdReader().read(qvdPath, 0);
-    assert.strictEqual(result.error, null);
+    const result = await readRows(qvdPath);
     const filePath = path.join(outputDir, "big-qvd.parquet");
 
     await parquetExporter.exportToParquet(result.data, filePath);
@@ -2448,9 +2440,7 @@ suite("Exporter Test Suite", () => {
   test("Typed exports - a QVD's dates and timestamps come out as dates, as an export reads them", async () => {
     const read = async (name, maxRows) => {
       const qvdPath = path.join(__dirname, "..", "test-data", name);
-      const result = await new QvdReader().read(qvdPath, maxRows, { dates: true });
-      assert.strictEqual(result.error, null);
-      return result.data;
+      return (await readRows(qvdPath, { maxRows, dates: true })).data;
     };
 
     // Timestamps, one field tagged $timestamp and one with no tags
@@ -2495,8 +2485,7 @@ suite("Exporter Test Suite", () => {
     await new QvdDataFrame(rows, ["shownAsDays", "days"]).toQvd(qvdPath, {
       allowedDir: outputDir,
     });
-    const result = await new QvdReader().read(qvdPath, 0, { dates: true });
-    assert.strictEqual(result.error, null);
+    const result = await readRows(qvdPath, { dates: true });
 
     const parquetPath = path.join(outputDir, "shown-as-days.parquet");
     await parquetExporter.exportToParquet(result.data, parquetPath);
@@ -2594,7 +2583,7 @@ suite("Exporter Test Suite", () => {
     });
     // As the reader makes them: Dates whose UTC fields are the wall clocks
     const tags = [].concat(df.getFieldMetadata(field).tags?.String ?? []);
-    const rows = await toRowObjects(night, [field], undefined, await findDateColumns(night, [tags]));
+    const rows = await toRowObjects(night, [field], await findDateColumns(night, [tags]));
     const at = (hour, minute) => rows.filter((row) => row[field].getTime() === Date.UTC(2016, 2, 13, hour, minute));
     // The clocks skipped from 02:00 to 03:00, so no trip starts in between
     assert.deepStrictEqual([at(1, 45).length, at(3, 0).length], [1035, 1049]);
@@ -2614,8 +2603,7 @@ suite("Exporter Test Suite", () => {
     assert.deepStrictEqual([naive[1] - naive[0], zoned[1] - zoned[0]], [75 * 60000, 15 * 60000]);
 
     // January's first trip started at 06:15 CST, 12:15 UTC
-    const january = await new QvdReader().read(taxi("chicago_taxi_rides_2016_01.qvd"), 1, { dates: true });
-    assert.strictEqual(january.error, null);
+    const january = await readRows(taxi("chicago_taxi_rides_2016_01.qvd"), { maxRows: 1, dates: true });
     const januaryPath = path.join(outputDir, "taxi-january.parquet");
     await parquetExporter.exportToParquet(january.data, januaryPath, { timeZone: "America/Chicago" });
     assert.strictEqual(Number((await readParquet(januaryPath)).rows[0][field]), Date.UTC(2016, 0, 13, 12, 15));
@@ -2639,8 +2627,7 @@ suite("Exporter Test Suite", () => {
       wallClocks.map((date) => [dual(date)]),
       ["at"]
     ).toQvd(qvdPath, { allowedDir: outputDir });
-    const read = await new QvdReader().read(qvdPath, 0, { dates: true });
-    assert.strictEqual(read.error, null);
+    const read = await readRows(qvdPath, { dates: true });
     assert.deepStrictEqual(
       read.data.map((row) => row.at.getTime()),
       wallClocks.map((date) => date.getTime())

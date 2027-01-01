@@ -2,9 +2,11 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { findDateColumns } = require("./readRows");
 
-// QvdReader is async because it's a CJS wrapper around ESM
 let QvdReader;
+let openPager;
+let openQvdSource;
 let QvdDataFrame;
 let QvdDual;
 let CalendarDate;
@@ -13,6 +15,42 @@ let outputDir;
 let fileCount = 0;
 
 const testData = path.join(__dirname, "..", "test-data");
+
+/**
+ * Read the first rows of a QVD as the Data tab does
+ * @param {string} filePath - The QVD
+ * @returns {Promise<Array<Array<*>>>} Up to 1,000 rows, one value per field in file order
+ */
+async function pageOf(filePath) {
+  const pager = await openPager(filePath);
+  try {
+    return (await pager.page({ offset: 0, limit: 1000 })).rows;
+  } finally {
+    await pager.close();
+  }
+}
+
+/**
+ * Read a QVD's rows as an export does
+ * @param {string} filePath - The QVD
+ * @param {{rows?: number, dates?: boolean}} [options] - rows: rows to read, 0 for all;
+ *   dates: whether a field of dates or timestamps reads as Dates
+ * @returns {Promise<Array<Object>>} The rows
+ */
+async function exportedRows(filePath, options) {
+  const source = await openQvdSource(filePath, options);
+  try {
+    const rows = [];
+    for await (const chunk of source.chunks(10000)) {
+      for (const row of chunk) {
+        rows.push(row);
+      }
+    }
+    return rows;
+  } finally {
+    await source.close();
+  }
+}
 
 /**
  * Check what the reader gives for each text, stored in a QVD as plain text by qvdjs's
@@ -25,26 +63,27 @@ async function assertReadsAs(cases) {
   const rows = cases.map(([text]) => [text]);
   await new QvdDataFrame(rows, ["value"]).toQvd(filePath, { allowedDir: outputDir });
 
-  const result = await new QvdReader().read(filePath, 0);
+  const shown = await pageOf(filePath);
+  const exported = await exportedRows(filePath);
 
-  assert.strictEqual(result.error, null);
   assert.deepStrictEqual(
-    cases.map(([text], index) => [text, result.data[index].value]),
+    cases.map(([text], index) => [text, shown[index][0]]),
+    cases
+  );
+  assert.deepStrictEqual(
+    cases.map(([text], index) => [text, exported[index].value]),
     cases
   );
 }
 
 /**
- * Read every row of a QVD in the test data
+ * Read a QVD in the test data, as an export does
  * @param {string} name - File path within test-data
- * @param {number} [maxRows] - Rows to read, 0 for all
- * @param {object} [options] - The reader's options, such as dates
+ * @param {{rows?: number, dates?: boolean}} [options] - As exportedRows() takes them
  * @returns {Promise<Array<Object>>} The rows
  */
-async function readTestData(name, maxRows = 0, options = {}) {
-  const result = await new QvdReader().read(path.join(testData, name), maxRows, options);
-  assert.strictEqual(result.error, null);
-  return result.data;
+async function readTestData(name, options) {
+  return await exportedRows(path.join(testData, name), options);
 }
 
 /**
@@ -84,16 +123,21 @@ async function assertReadsFromRoot(filePath) {
   assert.strictEqual(directory, path.parse(directory).root, `${directory} is not a root`);
 
   const reader = new QvdReader();
-  const result = await reader.read(filePath, 0);
-  assert.strictEqual(result.error, null);
-  assert.deepStrictEqual(result.data, await readTestData("lego/colors.qvd"));
-  assert.strictEqual(await reader.rowCount(filePath), result.data.length);
-  assert.deepStrictEqual((await reader.readHeader(filePath)).columns, result.columns);
+  const rows = await readTestData("lego/colors.qvd");
+  const { columns } = await reader.readHeader(filePath);
+  assert.deepStrictEqual(columns, Object.keys(rows[0]));
+  assert.strictEqual(await reader.rowCount(filePath), rows.length);
+  assert.deepStrictEqual(await pageOf(filePath), rows.map((row) => columns.map((column) => row[column])));
+  assert.deepStrictEqual(await exportedRows(filePath), rows);
+  const { fields } = await qvdProfiler.profileFile(filePath, ["id"]);
+  assert.strictEqual(fields[0].uniqueValues, rows.length);
 }
 
 suite("QVD Reader Test Suite", () => {
   suiteSetup(async () => {
-    QvdReader = await require("../src/qvdReader.cjs");
+    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
+    ({ openPager } = await import("../src/qvdPager.mjs"));
+    ({ openQvdSource } = await import("../src/exportSource.mjs"));
     ({ QvdDataFrame, QvdDual } = await import("qvdjs"));
     ({ CalendarDate } = await import("../src/cellValue.mjs"));
     qvdProfiler = await import("../src/qvdProfiler.mjs");
@@ -227,11 +271,9 @@ suite("QVD Reader Test Suite", () => {
     }
     fs.writeFileSync(filePath, bytes);
 
-    const result = await new QvdReader().read(filePath, 0);
-
-    assert.strictEqual(result.error, null);
+    assert.deepStrictEqual(await pageOf(filePath), [[null], [null], [null], [42.25]]);
     assert.deepStrictEqual(
-      result.data.map((row) => row.value),
+      (await exportedRows(filePath)).map((row) => row.value),
       [null, null, null, 42.25]
     );
   });
@@ -300,8 +342,8 @@ suite("QVD Reader Test Suite", () => {
 
   test("Reader - for an export, a field of dates or timestamps reads as Dates of Qlik's wall clock", async () => {
     const taxi = "chicago_taxi_rides/chicago_taxi_rides_2016_01.qvd";
-    const [asText] = await readTestData(taxi, 1);
-    const [asDates] = await readTestData(taxi, 1, { dates: true });
+    const [asText] = await readTestData(taxi, { rows: 1 });
+    const [asDates] = await readTestData(taxi, { rows: 1, dates: true });
 
     assert.strictEqual(asText.trip_start_timestamp, "2016-1-13 06:15:00");
     // Tagged $timestamp, and with no tags at all
@@ -313,18 +355,18 @@ suite("QVD Reader Test Suite", () => {
     assert.deepStrictEqual(without(asDates), without(asText));
 
     // Tagged $numeric and $integer, with a day's serial and its date in every dual
-    const [day] = await readTestData("stockholm_temp/stockholm_temp.qvd", 1, { dates: true });
+    const [day] = await readTestData("stockholm_temp/stockholm_temp.qvd", { rows: 1, dates: true });
     assert.deepStrictEqual(day.date, new CalendarDate(Date.UTC(1756, 0, 1)));
 
     // As serials, the years 1950 to 2017 are days in 1905, which their text doesn't show
-    const sets = await readTestData("lego/sets.qvd", 0, { dates: true });
+    const sets = await readTestData("lego/sets.qvd", { dates: true });
     assert.ok(sets.every((row) => typeof row.year === "number"));
   });
 
   test("Reader - a field of duals reads as dates only if every value's text shows its date", async () => {
     const filePath = path.join(outputDir, "dates.qvd");
     const columns = ["timestamp", "dayFirst", "year", "mixed", "wrongDay", "serial"];
-    const rows = [
+    const stored = [
       [
         new QvdDual(42382.25, "2016-1-13 06:00:00"),
         new QvdDual(42382, "13/1/2016"),
@@ -342,13 +384,12 @@ suite("QVD Reader Test Suite", () => {
         42383,
       ],
     ];
-    await new QvdDataFrame(rows, columns).toQvd(filePath, { allowedDir: outputDir });
+    await new QvdDataFrame(stored, columns).toQvd(filePath, { allowedDir: outputDir });
 
-    const result = await new QvdReader().read(filePath, 0, { dates: true });
+    const rows = await exportedRows(filePath, { dates: true });
 
-    assert.strictEqual(result.error, null);
     // A blank is no date either way; a serial without text, untagged, is a number
-    assert.deepStrictEqual(result.data, [
+    assert.deepStrictEqual(rows, [
       {
         timestamp: new Date(Date.UTC(2016, 0, 13, 6)),
         dayFirst: new CalendarDate(Date.UTC(2016, 0, 13)),
@@ -371,7 +412,7 @@ suite("QVD Reader Test Suite", () => {
   test("Reader - a field holds timestamps if tagged so, or if its text or a value has a time of day", async () => {
     const filePath = path.join(outputDir, "date-kinds.qvd");
     const columns = ["shownAsDates", "midnights", "twelveHour"];
-    const rows = [
+    const stored = [
       [
         new QvdDual(42382.75, "2016-1-13"),
         new QvdDual(42382, "2016-1-13 00:00:00"),
@@ -383,12 +424,11 @@ suite("QVD Reader Test Suite", () => {
         new QvdDual(42383.25, "1/14/2016 6:00 AM"),
       ],
     ];
-    await new QvdDataFrame(rows, columns).toQvd(filePath, { allowedDir: outputDir });
+    await new QvdDataFrame(stored, columns).toQvd(filePath, { allowedDir: outputDir });
 
-    const result = await new QvdReader().read(filePath, 0, { dates: true });
+    const rows = await exportedRows(filePath, { dates: true });
 
-    assert.strictEqual(result.error, null);
-    assert.deepStrictEqual(result.data, [
+    assert.deepStrictEqual(rows, [
       {
         // Timestamps Qlik shows as days keep their time
         shownAsDates: new Date(Date.UTC(2016, 0, 13, 18)),
@@ -402,11 +442,10 @@ suite("QVD Reader Test Suite", () => {
         twelveHour: new Date(Date.UTC(2016, 0, 14, 6)),
       },
     ]);
-    assert.ok(!(result.data[0].midnights instanceof CalendarDate), "A timestamp isn't a date");
+    assert.ok(!(rows[0].midnights instanceof CalendarDate), "A timestamp isn't a date");
   });
 
   test("Reader - a time of day counts to the millisecond an export writes, whatever the field's tag", async () => {
-    const { findDateColumns } = await import("../src/qvdDates.mjs");
     const rows = [
       [
         // Float noise far below a millisecond, either side of midnight
@@ -452,10 +491,10 @@ suite("QVD Reader Test Suite", () => {
     const missing = path.join(root, `qvd-viewer-test-missing-${process.pid}.qvd`);
     const reader = new QvdReader();
 
-    const result = await reader.read(missing);
-
-    assert.strictEqual(result.errorCode, "ENOENT", result.error);
     const notFound = (error) => error.context?.code === "ENOENT";
+    await assert.rejects(openPager(missing), notFound);
+    await assert.rejects(openQvdSource(missing), (error) => notFound(error.cause));
+    await assert.rejects(qvdProfiler.profileFile(missing, ["id"]), notFound);
     await assert.rejects(reader.rowCount(missing), notFound);
     await assert.rejects(reader.readHeader(missing), notFound);
   });
@@ -490,21 +529,10 @@ suite("QVD Reader Test Suite", () => {
     });
   });
 
-  test("Reader - finding a read's dates is given up between chunks", async () => {
-    const { findDateColumns } = await import("../src/qvdDates.mjs");
-    // Enough rows to span more than one chunk between yields
-    const date = new QvdDual(42382, "2016-1-13");
-    const rows = Array.from({ length: 300000 }, () => [date]);
-    const controller = new AbortController();
-    controller.abort();
-
-    await assert.rejects(findDateColumns(rows, [[]], controller.signal), { name: "AbortError" });
-  });
-
   test("Profiling - an all-blank field in the taxi data is neither a date nor a number", async () => {
     const data = await readTestData(
       "chicago_taxi_rides/chicago_taxi_rides_2016_01.qvd",
-      1000
+      { rows: 1000 }
     );
 
     const [field] = qvdProfiler.profileFields(data, ["pickup_census_tract"]).fields;

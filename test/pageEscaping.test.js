@@ -7,6 +7,7 @@ const vm = require("vm");
 const vscode = require("vscode");
 const { fakePage, scriptsOf } = require("./fakePage");
 const { recordingWebview } = require("./fakes");
+const { readRows } = require("./readRows");
 // The one table of escapes, from the file the extension imports and the page inlines
 const { HTML_ESCAPES } = require("../src/webview/client/html.js");
 
@@ -268,10 +269,7 @@ suite("Page Escaping Test Suite", () => {
     });
     await df.toQvd(crafted, { allowedDir: dir });
 
-    const read = await new QvdReader().read(crafted, 0);
-    assert.strictEqual(read.error, null);
-    rows = read.data;
-    read.release();
+    rows = (await readRows(crafted)).data;
   });
 
   suiteTeardown(() => {

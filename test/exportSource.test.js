@@ -5,8 +5,8 @@ const path = require("path");
 const avro = require("avsc");
 const JSZip = require("jszip");
 const { DatabaseSync } = require("node:sqlite");
+const { readRows } = require("./readRows");
 
-let QvdReader;
 let QvdDataFrame;
 let QvdDual;
 let exportSource;
@@ -99,11 +99,8 @@ async function allRows(source, chunkRows) {
  * @param {boolean} dates - Whether its dates read as Dates
  * @returns {Promise<Array<Object>>} The rows
  */
-async function readRows(file, maxRows, dates) {
-  const result = await new QvdReader().read(file, maxRows, { dates });
-  assert.strictEqual(result.error, null, result.error);
-  result.release();
-  return result.data;
+async function exportedRows(file, maxRows, dates) {
+  return (await readRows(file, { maxRows, dates })).data;
 }
 
 /**
@@ -176,7 +173,6 @@ suite("Export Source Test Suite", function () {
   this.timeout(120000);
 
   suiteSetup(async () => {
-    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
     ({ QvdDataFrame, QvdDual } = await import("qvdjs"));
     exportSource = await import("../src/exportSource.mjs");
     exportRun = await import("../src/exportRun.mjs");
@@ -212,7 +208,7 @@ suite("Export Source Test Suite", function () {
   test("A QVD source gives the rows a read gives, a chunk at a time, with and without dates", async () => {
     for (const file of files()) {
       for (const dates of [false, true]) {
-        const expected = await readRows(file, 0, dates);
+        const expected = await exportedRows(file, 0, dates);
         // Small pages, and an open file opened afresh often, for the crafted file
         const small = file === crafted ? { pageRows: 333, heldBytes: 4096 } : {};
         const source = await exportSource.openQvdSource(file, { dates, ...small });
@@ -236,7 +232,7 @@ suite("Export Source Test Suite", function () {
   test("A QVD source's census is what a scan of every row finds", async () => {
     for (const file of files()) {
       for (const dates of [false, true]) {
-        const rows = await readRows(file, 0, dates);
+        const rows = await exportedRows(file, 0, dates);
         const source = await exportSource.openQvdSource(file, { dates, pageRows: 500 });
         try {
           const keys = rows.length > 0 ? Object.keys(rows[0]) : source.columns;
@@ -279,7 +275,7 @@ suite("Export Source Test Suite", function () {
 
   test("A QVD source of the first rows gives the rows and census of a read of them", async () => {
     for (const count of [1, 99, 100, 101, 2999]) {
-      const rows = await readRows(crafted, count, true);
+      const rows = await exportedRows(crafted, count, true);
       const source = await exportSource.openQvdSource(crafted, { rows: count, dates: true, pageRows: 64 });
       try {
         assert.deepStrictEqual((await allRows(source, 50)).rows, rows, `${count} rows`);
@@ -299,7 +295,7 @@ suite("Export Source Test Suite", function () {
     for (const file of [crafted, path.join(testData, "lego/sets.qvd")]) {
       for (const [format, exporter] of Object.entries(exporters)) {
         const dates = ["excel", "parquet", "arrow", "avro", "sqlite", "postgres"].includes(format);
-        const rows = await readRows(file, 0, dates);
+        const rows = await exportedRows(file, 0, dates);
         const extension = format === "excel" ? "xlsx" : format;
         const fromRows = path.join(dir, `rows.${extension}`);
         const fromSource = path.join(dir, `source.${extension}`);
@@ -331,7 +327,7 @@ suite("Export Source Test Suite", function () {
   });
 
   test("Arrow writes the same rows whatever its batches", async () => {
-    const rows = await readRows(crafted, 0, true);
+    const rows = await exportedRows(crafted, 0, true);
     const one = path.join(dir, "one.arrow");
     const many = path.join(dir, "many.arrow");
     await exporters.arrow(rows, one, { chunkRows: rows.length });
@@ -340,7 +336,7 @@ suite("Export Source Test Suite", function () {
   });
 
   test("Parquet and Avro that fail leave the file that was there as it was, and nothing else", async () => {
-    const rows = await readRows(path.join(testData, "lego/sets.qvd"), 0, true);
+    const rows = await exportedRows(path.join(testData, "lego/sets.qvd"), 0, true);
     for (const format of ["parquet", "avro"]) {
       const target = path.join(dir, `kept.${format}`);
       fs.writeFileSync(target, "what was there");
