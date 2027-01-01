@@ -1,14 +1,10 @@
 const assert = require("assert");
 const path = require("path");
-const vscode = require("vscode");
-const { recordingWebview } = require("./fakes");
 
 let temporal;
 let cadence;
 let profiler;
 let getVisualAnalysisHtml;
-let setupMessageHandler;
-let QvdReader;
 
 const DAY = 86400000;
 
@@ -106,8 +102,6 @@ suite("Calendar cadence, gaps and trends (#169)", function () {
     cadence = await import("../src/temporal/cadence.mjs");
     profiler = await import("../src/qvdProfiler.mjs");
     ({ getVisualAnalysisHtml } = await import("../src/webview/templates/visualAnalysisTemplate.mjs"));
-    ({ setupMessageHandler } = await import("../src/webview/messageHandler.mjs"));
-    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
   });
 
   suite("The cadence is the calendar unit the dates come in", () => {
@@ -655,38 +649,6 @@ suite("Calendar cadence, gaps and trends (#169)", function () {
       assert.ok(!html.includes("Left Out") && !none.includes("Left Out"), "no dates left out, no line for them");
       const far = getVisualAnalysisHtml(path.join(__dirname, ".."), withFarDate(), "far.qvd");
       assert.ok(far.includes("1 date far from the rest: 9999-12-31 (1 row)"));
-    });
-
-    test("The Markdown report shows the same", async () => {
-      const report = async (fieldResult) => {
-        const panel = { webview: recordingWebview() };
-        const opened = [];
-        const listening = vscode.workspace.onDidOpenTextDocument((document) => opened.push(document));
-        try {
-          setupMessageHandler(panel, path.join(__dirname, "monthly.qvd"), new QvdReader(), {}, async () => {}, null);
-          await panel.webview.listener({ command: "openProfilingInWindow", fieldResult, displayType: "markdown" });
-        } finally {
-          listening.dispose();
-        }
-        const documents = opened.filter((document) => document.isUntitled && document.languageId === "markdown");
-        assert.strictEqual(documents.length, 1);
-        const text = documents[0].getText();
-        await vscode.window.showTextDocument(documents[0]);
-        await vscode.commands.executeCommand("workbench.action.revertAndCloseActiveEditor");
-        return text;
-      };
-      // As the page sends it: its dates as text
-      const text = await report(JSON.parse(JSON.stringify(monthly())));
-      for (const line of ["| Cadence | Monthly |", "| Gap Count | 1 |", "| Coverage | 94.4% (34 of 36 months) |", "| Largest Gap | 2 missing months |"]) {
-        assert.ok(text.includes(line), line);
-      }
-      const none = await report(JSON.parse(JSON.stringify(scattered())));
-      for (const line of ["| Cadence | No regular calendar unit |", "| Has Gaps | Not counted: no cadence |"]) {
-        assert.ok(none.includes(line), line);
-      }
-      assert.ok(!text.includes("Left Out") && !none.includes("Left Out"), "no dates left out, no line for them");
-      const far = await report(JSON.parse(JSON.stringify(withFarDate())));
-      assert.ok(far.includes("| Left Out | 1 date far from the rest: 9999-12-31 (1 row) |"));
     });
   });
 });

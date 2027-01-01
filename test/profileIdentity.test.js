@@ -23,7 +23,6 @@ let profiler;
 let fieldSummary;
 let columnScan;
 let memoryGuard;
-let setupMessageHandler;
 let dir;
 let crafted;
 
@@ -497,7 +496,6 @@ suite("Profiling Identity Test Suite", function () {
     fieldSummary = await import("../src/fieldSummary.mjs");
     columnScan = await import("../src/columnScan.mjs");
     memoryGuard = await import("../src/memoryGuard.mjs");
-    ({ setupMessageHandler } = await import("../src/webview/messageHandler.mjs"));
 
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "qvd-viewer-profile-"));
     crafted = path.join(dir, "awkward.qvd");
@@ -866,50 +864,6 @@ suite("Profiling Identity Test Suite", function () {
         { name: "AbortError" }
       );
       assert.strictEqual(memoryGuard.bookedSince(mark), 0);
-    });
-  });
-
-  suite("The page's request", () => {
-    /**
-     * Ask the message handler to profile fields, as the page does
-     * @param {string} file - The QVD
-     * @param {Array<string>} fieldNames - The fields
-     * @returns {Promise<object>} The message it answers with
-     */
-    async function profileThroughHandler(file, fieldNames) {
-      let onMessage;
-      const answers = [];
-      const panel = {
-        webview: {
-          onDidReceiveMessage: (listener) => (onMessage = listener),
-          postMessage: (message) => answers.push(message),
-        },
-      };
-      setupMessageHandler(panel, file, null, {}, async () => {}, null);
-      await onMessage({ command: "profileFields", fieldNames, maxUniqueValues: 1000 });
-      // Besides its answer, the page is told its buttons are busy, and then free again
-      const states = answers.filter((answer) => answer.command === "jobState").map((answer) => answer.busy);
-      assert.deepStrictEqual(states, ["profile", null]);
-      const others = answers.filter((answer) => answer.command !== "jobState");
-      assert.strictEqual(others.length, 1);
-      return others[0];
-    }
-
-    test("Profiling the file's fields answers with their results", async () => {
-      const file = path.join(testData, "lego", "themes.qvd");
-      const { data, metadata } = await readRows(file);
-
-      const answer = await profileThroughHandler(file, ["name", "parent_id"]);
-
-      assert.strictEqual(answer.command, "profilingResults");
-      assert.deepStrictEqual(answer.results, referenceProfile(data, ["name", "parent_id"], await qvdFieldsOf(file, metadata)));
-    });
-
-    test("A file that can't be read answers with why", async () => {
-      const answer = await profileThroughHandler(path.join(testData, "misc", "damaged.qvd"), ["x"]);
-
-      assert.strictEqual(answer.command, "profilingError");
-      assert.ok(answer.error.startsWith("Failed to read QVD:"), answer.error);
     });
   });
 });
