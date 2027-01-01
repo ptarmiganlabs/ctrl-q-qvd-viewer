@@ -1,6 +1,6 @@
 # Large QVD Test Files
 
-This directory contains large QVD files for performance testing the VS Code extension.
+This directory holds large QVD files for trying the extension on. Git ignores the files themselves: make them with the scripts below.
 
 ## Current Test Files
 
@@ -83,41 +83,9 @@ FROM [lib://path/to/orders_20m.csv]
 STORE TableName INTO [lib://path/to/orders_20m.qvd] (qvd);
 ```
 
-### Run Performance Tests
+## Earlier Measurements
 
-```bash
-# From project root
-./test-performance.sh
-
-# Or run specific test
-npm test -- --grep "Performance: Test All Large QVD Files"
-```
-
-## Test Expectations
-
-### Performance Targets
-
-| File Size  | Expected Read Time (5000 rows) | Expected First Open | Expected Reopen |
-| ---------- | ------------------------------ | ------------------- | --------------- |
-| < 100 MB   | < 100ms                        | < 3s                | < 1s            |
-| 100-500 MB | < 200ms                        | < 5s                | < 1.5s          |
-| 500MB-1GB  | < 500ms                        | < 10s               | < 2s            |
-| > 1 GB     | < 1000ms                       | < 30s               | < 3s            |
-
-### What We're Testing
-
-1. **QvdReader Performance** - How fast can we read the first 5000 rows?
-2. **VS Code First Open** - How long to initialize webview and render?
-3. **VS Code Reopen** - How much does caching help?
-4. **Scalability** - Does performance scale linearly with file size?
-
-## Known Issues
-
-- **First open slowness** - Webview initialization takes 4-5 seconds regardless of file size
-- **Asset loading** - Tabulator.js and Chart.js are embedded inline
-- **JSON serialization** - Large data structures embedded in HTML
-
-See `docs/history/PERFORMANCE_INVESTIGATION.md` for detailed analysis and optimization recommendations.
+See `docs/history/PERFORMANCE_INVESTIGATION.md` for how large QVDs opened in 2025, before the viewer read a page at a time.
 
 ## Future Tests
 

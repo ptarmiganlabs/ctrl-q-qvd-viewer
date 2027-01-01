@@ -11,7 +11,6 @@ scripts/**
 test/**
 test-data/**
 test-output/**
-test-performance.sh
 
 # Documentation
 docs/**
@@ -24,8 +23,7 @@ media/README.md
 
 # Build and configuration files
 esbuild.js
-tsconfig.json
-**/jsconfig.json
+jsconfig.json
 eslint.config.mjs
 
 # Package management

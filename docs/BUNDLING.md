@@ -33,7 +33,7 @@ When publishing the extension, the `vscode:prepublish` script automatically runs
 
 - Source files (`src/`)
 - Node modules (`node_modules/`)
-- Build configuration (`esbuild.js`, `tsconfig.json`)
+- Build configuration (`esbuild.js`, `jsconfig.json`)
 - Test files and data
 
 Only the `dist/` folder and necessary assets are included in the published extension.
