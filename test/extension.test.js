@@ -4,7 +4,6 @@ const path = require("path");
 const fs = require("fs");
 const os = require("os");
 
-// QvdReader is async because it's a CJS wrapper around ESM
 let QvdReader;
 let extensionApi;
 
@@ -13,7 +12,7 @@ suite("Extension Test Suite", () => {
 
   // Load QvdReader before running tests and activate extension
   suiteSetup(async () => {
-    QvdReader = await require("../src/qvdReader.cjs");
+    ({ default: QvdReader } = await import("../src/qvdReader.mjs"));
 
     // Ensure extension is activated and get the API
     const ext = vscode.extensions.getExtension(
@@ -37,10 +36,9 @@ suite("Extension Test Suite", () => {
       "stockholm_temp.qvd"
     );
 
-    const result = await reader.read(testFilePath, 10);
+    const result = await reader.readHeader(testFilePath);
 
     // Check that metadata was extracted
-    assert.strictEqual(result.error, null);
     assert.notStrictEqual(result.metadata, null);
     // Note: Using actual data from stockholm_temp.qvd file
     assert.ok(result.metadata.noOfRecords > 0);
@@ -58,7 +56,7 @@ suite("Extension Test Suite", () => {
       "stockholm_temp.qvd"
     );
 
-    const result = await reader.read(testFilePath, 10);
+    const result = await reader.readHeader(testFilePath);
 
     // Check field names - verify we have some fields with actual names
     const fieldNames = result.metadata.fields.map((f) => f.name);
@@ -86,10 +84,14 @@ suite("Extension Test Suite", () => {
         throw error;
       }
 
-      const result = await new QvdReader().read(link, 10);
-
-      assert.strictEqual(result.error, null);
-      assert.strictEqual(result.data.length, 10);
+      const { openPager } = await import("../src/qvdPager.mjs");
+      const pager = await openPager(link);
+      try {
+        const page = await pager.page({ offset: 0, limit: 10 });
+        assert.strictEqual(page.rows.length, 10);
+      } finally {
+        await pager.close();
+      }
     } finally {
       fs.rmSync(linkDir, { recursive: true, force: true });
     }

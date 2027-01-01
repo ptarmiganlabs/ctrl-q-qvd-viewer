@@ -1,6 +1,5 @@
 import { QvdDual, qlikSerialToDate } from "qvdjs";
-import { CalendarDate, isBlank } from "./cellValue.mjs";
-import { eventLoopTurn } from "./pagesFirst.mjs";
+import { isBlank } from "./cellValue.mjs";
 
 /**
  * A QVD's dates and timestamps, as a read for an export makes them Dates
@@ -32,9 +31,6 @@ const FOUR_DIGIT_YEARS = -328716;
 
 // Milliseconds in a day
 const DAY_MS = 86400000;
-
-// Cells to look at between yields to the event loop
-const CELLS_PER_CHUNK = 250000;
 
 /**
  * Take a number out of a list of numbers, if it is there
@@ -219,54 +215,4 @@ export function takeDateValue(column, value) {
     column.timestamps = true;
   }
   return date.time;
-}
-
-/**
- * Find the columns of a read that hold dates or timestamps, and each of their dates
- * Blank cells don't count either way. A column with no date at all holds none.
- * @param {Array<Array>} rows - qvdjs's rows, read with duals: "both"
- * @param {Array<Array<string>>} tags - Each column's field tags
- * @param {AbortSignal} [signal] - Gives the search up between chunks
- * @returns {Promise<Array<Map<*, Date>|null>>} For each column, the Date of each
- *   value it holds, the dual or the serial: a CalendarDate for a date field. Null for
- *   a column that doesn't hold dates
- */
-export async function findDateColumns(rows, tags, signal) {
-  const columns = tags.map((fieldTags) => ({ ...dateColumnOf(fieldTags), times: new Map() }));
-  let open = columns.length;
-  const rowsPerChunk = Math.max(1, Math.floor(CELLS_PER_CHUNK / Math.max(1, columns.length)));
-
-  for (let i = 0; i < rows.length && open > 0; i++) {
-    const row = rows[i];
-    for (let index = 0; index < columns.length; index++) {
-      const column = columns[index];
-      const value = row[index];
-      if (column.holdsDates && countsAsDate(value) && !column.times.has(value)) {
-        const time = takeDateValue(column, value);
-        if (time === null) {
-          open--;
-        } else {
-          column.times.set(value, time);
-        }
-      }
-    }
-    if ((i + 1) % rowsPerChunk === 0 && i + 1 < rows.length) {
-      await eventLoopTurn();
-      signal?.throwIfAborted();
-    }
-  }
-
-  // One Date for each of the field's values, as its rows share its text, in place of
-  // its time. Every value of a date field falls at midnight, so its CalendarDate is the
-  // day its Date is on, not the day its serial rounds down to
-  return columns.map((column) => {
-    if (!column.holdsDates || column.times.size === 0) {
-      return null;
-    }
-    const DateOfKind = column.timestamps ? Date : CalendarDate;
-    for (const [value, time] of column.times) {
-      column.times.set(value, new DateOfKind(time));
-    }
-    return column.times;
-  });
 }

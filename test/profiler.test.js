@@ -2,8 +2,8 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { readRows } = require("./readRows");
 
-let QvdReader;
 let qvdProfiler;
 let qvdStatistics;
 
@@ -24,14 +24,11 @@ function makeFieldRows(counts) {
  * @returns {Promise<{data: Array<Object>, metadata: object}>} The rows and the header
  */
 async function readTestData(name) {
-  const result = await new QvdReader().read(path.join(testData, name), 0);
-  assert.strictEqual(result.error, null);
-  return result;
+  return await readRows(path.join(testData, name));
 }
 
 suite("Profiler Test Suite", () => {
   suiteSetup(async () => {
-    QvdReader = await require("../src/qvdReader.cjs");
     qvdProfiler = await import("../src/qvdProfiler.mjs");
     qvdStatistics = await import("../src/qvdStatistics.mjs");
   });

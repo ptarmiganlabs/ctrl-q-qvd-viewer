@@ -3,6 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { recordingWebview } = require("./fakes");
+const { askBudget, readRows } = require("./readRows");
 
 // The ESM modules, imported in suiteSetup
 let QvdDataFrame;
@@ -223,10 +224,8 @@ suite("Whole-File Search and Sort Test Suite", () => {
 
   test("Search and sort on a large file give what a full read and an in-memory sort give", async function () {
     this.timeout(120000);
-    const QvdReader = (await import("../src/qvdReader.mjs")).default;
-    const read = await new QvdReader().read(inventoryParts, 0);
+    const read = await readRows(inventoryParts);
     const rows = read.data.map((row) => read.columns.map((name) => row[name]));
-    read.release();
     const pager = await openPager(inventoryParts);
     try {
       // quantity, a field of numbers, descending, among the rows that hold 3001 somewhere
@@ -328,10 +327,8 @@ suite("Whole-File Search and Sort Test Suite", () => {
   });
 
   test("A search or sort that doesn't fit in the memory left is refused, and says what it needed", async () => {
-    const QvdReaderModule = await import("../src/qvdReader.mjs");
-    const QvdReader = QvdReaderModule.default;
-    // qvdjs's budget is known once a read has asked for it
-    (await new QvdReader().read(file, 1)).release();
+    const { failedRead } = await import("../src/qvdReader.mjs");
+    await askBudget(file);
     const pager = await openPager(inventoryParts);
     const release = guard.bookHeap(guard.knownBudget().bytes);
     try {
@@ -341,7 +338,7 @@ suite("Whole-File Search and Sort Test Suite", () => {
         assert.match(error.message, /^Sorting all 580,251 rows by part_num needs about .+ of memory, and about .+ is left/);
         assert.strictEqual(guard.memoryRefusalOf(error).forCaller, true);
         // The grid is told what was asked, not what a read of the rows would need
-        assert.strictEqual(QvdReaderModule.failedRead(error).error, error.message);
+        assert.strictEqual(failedRead(error).error, error.message);
         return true;
       });
     } finally {

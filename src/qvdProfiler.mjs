@@ -178,7 +178,7 @@ function profileRefusal(field, neededBytes, leftBytes, { onComputer = false } = 
   return Object.assign(new Error(message), {
     name: "QvdValidationError",
     context: { reason: "memory" },
-    pricing: { forCaller: true, neededBytes, leftBytes },
+    pricing: { forCaller: true },
     profileMessage: message,
   });
 }
@@ -217,7 +217,7 @@ function changedWhileProfiled() {
  *   error whose profileMessage says so
  */
 export async function profileFile(filePath, fieldNames, { maxUniqueValues = 1000, signal, onProgress, heldBytes, chunkRows } = {}) {
-  // As QvdReader.read() does: qvdjs resolves links before it checks the file is in
+  // qvdjs resolves links before it checks the file is in
   // the directory it may read, so that directory is the real path's
   const realFilePath = await realpath(filePath).catch(() => filePath);
   const allowedDir = dirname(realFilePath);

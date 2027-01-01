@@ -120,11 +120,11 @@ Test files are located in the `test-data/` directory:
 
 ```javascript
 test("New Unit Test", async () => {
-  const reader = new QvdReader();
-  const result = await reader.read(filePath, 10);
+  const { columns } = await new QvdReader().readHeader(filePath);
+  // readRows() is in test/readRows.js
+  const { data } = await readRows(filePath, { maxRows: 10 });
 
-  assert.strictEqual(result.error, null);
-  assert.ok(result.metadata);
+  assert.deepStrictEqual(Object.keys(data[0]), columns);
 });
 ```
 

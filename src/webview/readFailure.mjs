@@ -85,7 +85,7 @@ export function describeFailure(error, file, { headerRead = false } = {}) {
 
 /**
  * Say why a read failed
- * @param {object} result - The failed read, as QvdReader.read() gives it: error,
+ * @param {object} result - The failed read, as failedRead() gives it: error,
  *   errorName, errorReason, errorCode, errorOption and refusal
  * @param {{filePath?: string, name?: string, platform?: string, headerRead?: boolean, onDisk?: boolean}} [options] -
  *   filePath: the file read; name: what to call it, if not by its path; platform: as

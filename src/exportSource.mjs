@@ -29,8 +29,8 @@ import { fileVersion, headerOf } from "./qvdReader.mjs";
  * an exporter needs from every row before it writes the first, such as each column's
  * type, the source works out with a pass of its own over the file, its census.
  *
- * A row object is what QvdReader.read() makes of a row: a field of dates, in a read
- * for dates, holds Dates, and every other value is what toCellValue() makes of it, a
+ * A row object holds what the Data tab shows of a row, except that in a read for dates a
+ * field of dates holds Dates. Every other value is what toCellValue() makes of it, a
  * dual's text included. Its keys are the fields', but an exporter writes a row's values
  * in the order of the source's columns, not of Object.keys(), which puts integer-like
  * names first.
@@ -195,7 +195,7 @@ export function readFailureOf(error) {
 }
 
 /**
- * The value a cell shows, as QvdReader.read() makes it outside a column of dates
+ * The value a cell shows, outside a column of dates
  * @param {*} value - The value, as qvdjs reads it with duals: "both"
  * @returns {*} The cell
  */
@@ -225,7 +225,7 @@ function cellMaker(DateOfKind) {
  * @param {object} [options]
  * @param {number} [options.rows=0] - Rows to export, from the first; 0 for every row
  * @param {boolean} [options.dates=false] - Whether a field of dates or timestamps reads as
- *   Dates, as QvdReader.read() reads it for a format with date types
+ *   Dates, for a format with date types, rather than as the text Qlik shows
  * @param {AbortSignal} [options.signal] - Gives the export up between pages, and within one
  * @param {function(function(): Promise<*>): Promise<*>} [options.exclusive] - Runs a pass,
  *   such as the census, that mustn't run beside other large reads; at once unless said
@@ -244,7 +244,7 @@ export async function openQvdSource(
   filePath,
   { rows = 0, dates = false, signal, exclusive = (work) => work(), onChunk, onProgress, heldBytes = SCAN_HELD_BYTES, pageRows } = {}
 ) {
-  // As QvdReader.read() does: qvdjs resolves links before it checks the file is in the
+  // qvdjs resolves links before it checks the file is in the
   // directory it may read, so that directory is the real path's
   const realFilePath = await realpath(filePath).catch(() => filePath);
   const allowedDir = dirname(realFilePath);
@@ -312,7 +312,7 @@ export async function openQvdSource(
     /**
      * Each column's type, and for a read for dates whether it holds dates and of
      * which kind, from each distinct value of the rows to export. A column holds dates
-     * as findDateColumns() decides it over the rows read, and its type is then what
+     * as takeDateValue() decides it over the rows read, and its type is then what
      * scanColumnTypes() finds in its cells: so each column's type is worked out both
      * ways, and the one its dates decide is kept once every value is seen.
      * @returns {Promise<{types: Object<string, object>, kinds: Array<typeof Date|null>, timestamps: boolean}>} The census

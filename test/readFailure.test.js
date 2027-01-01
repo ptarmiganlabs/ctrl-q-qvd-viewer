@@ -5,11 +5,14 @@ const os = require("os");
 const path = require("path");
 const vscode = require("vscode");
 const { recordingWebview } = require("./fakes");
+const { askBudget } = require("./readRows");
 
 // Import the reader, the failure's description and page, the editor provider,
 // the message handler, the memory guard and the logger
 let QvdReader;
 let errorFacts;
+let resultOf;
+let openPager;
 let describeReadFailure;
 let describeViewerFailure;
 let PAGE_SIZE_SETTING;
@@ -192,21 +195,26 @@ function isViewer(html) {
 }
 
 /**
- * Read a failed read the way the page does
+ * Read the first page of a file that fails to read, the way the grid does
  * @param {string} filePath - The file
- * @param {number} [maxRows=10] - Rows to read
+ * @param {number} [limit=10] - Rows to read
  * @returns {Promise<{result: object, failure: object}>} The read, and why it failed
  */
-async function failedRead(filePath, maxRows = 10) {
-  const result = await new QvdReader().read(filePath, maxRows);
-  assert.notStrictEqual(result.error, null, `${filePath} should fail to read`);
+async function failedRead(filePath, limit = 10) {
+  const reading = openPager(filePath).then((pager) => pager.page({ offset: 0, limit }).finally(() => pager.close()));
+  const error = await reading.then(
+    () => assert.fail(`${filePath} should fail to read`),
+    (reason) => reason
+  );
+  const result = resultOf(error);
   return { result, failure: describeReadFailure(result, { filePath }) };
 }
 
 suite("Read Failure Test Suite", () => {
   suiteSetup(async () => {
     // Import the ESM modules
-    ({ default: QvdReader, errorFacts } = await import("../src/qvdReader.mjs"));
+    ({ default: QvdReader, errorFacts, failedRead: resultOf } = await import("../src/qvdReader.mjs"));
+    ({ openPager } = await import("../src/qvdPager.mjs"));
     ({ describeReadFailure, describeViewerFailure } = await import("../src/webview/readFailure.mjs"));
     ({ PAGE_SIZE_SETTING } = await import("../src/webview/pageSize.mjs"));
     ({ createPageServer } = await import("../src/webview/pageServer.mjs"));
@@ -292,7 +300,7 @@ suite("Read Failure Test Suite", () => {
   test("A row limit that isn't a count names its option, and a null byte is a refused path", async () => {
     const option = await failedRead(sets, -5);
     assert.strictEqual(option.result.errorReason, "option");
-    assert.strictEqual(option.result.errorOption, "maxRows");
+    assert.strictEqual(option.result.errorOption, "limit");
     assert.strictEqual(option.failure.kind, "option");
 
     const nul = await failedRead(`${sets}\0.qvd`);
@@ -314,17 +322,14 @@ suite("Read Failure Test Suite", () => {
     }
   });
 
-  test("The header alone reads as a full read's metadata, and reads where only the rows are damaged", async () => {
+  test("The header says what the file's rows are, and reads where only the rows are damaged", async () => {
     const reader = new QvdReader();
-    const read = await reader.read(sets, 1);
-    try {
-      const header = await reader.readHeader(sets);
-      assert.deepStrictEqual(header.metadata, read.metadata);
-      assert.deepStrictEqual(header.columns, read.columns);
-      assert.strictEqual(header.totalRows, read.totalRows);
-    } finally {
-      read.release();
-    }
+    const { QvdDataFrame } = await import("qvdjs");
+    const whole = await QvdDataFrame.fromQvd(sets, { allowedDir: path.dirname(sets) });
+    const sound = await reader.readHeader(sets);
+    assert.deepStrictEqual(sound.columns, whole.columns);
+    assert.strictEqual(sound.totalRows, whole.data.length);
+    assert.strictEqual(sound.metadata.tableName, whole.fileMetadata.tableName);
 
     for (const name of ["truncated", "lastByte", "badIndex"]) {
       const header = await reader.readHeader(files[name]);
@@ -416,7 +421,7 @@ suite("Read Failure Test Suite", () => {
       error: guard.describePageRefusal({ offset: 0, rows: 1000, neededBytes: 3 * 2 ** 30, leftBytes: 2 ** 30 }),
       errorName: "QvdValidationError",
       errorReason: "memory",
-      refusal: { rows: 1000, totalRows: 30000000, fitRows: 0, forCaller: false, neededBytes: 0, leftBytes: 0 },
+      refusal: { rows: 1000, totalRows: 30000000, fitRows: 0, forCaller: false, othersHold: false },
     };
 
     const failure = describeReadFailure(refused, { filePath: "/data/huge.qvd" });
@@ -449,8 +454,6 @@ suite("Read Failure Test Suite", () => {
         totalRows: 30000000,
         fitRows: 0,
         forCaller: false,
-        neededBytes: 0,
-        leftBytes: 0,
         othersHold: true,
       },
     };
@@ -534,8 +537,7 @@ suite("Read Failure Test Suite", () => {
   });
 
   test("A page too large for the memory left says so, with the page size to lower", async () => {
-    // qvdjs's budget is known once a read has asked for it
-    (await new QvdReader().read(colors, 1)).release();
+    await askBudget(colors);
     const release = guard.bookHeap(guard.knownBudget().bytes);
     let answer;
     try {
@@ -772,8 +774,8 @@ suite("Read Failure Test Suite", () => {
     }
     this.timeout(HOLD_WAIT_MS + 30000);
     const reader = new QvdReader();
-    const read = await reader.read(files.kept, 10);
-    assert.strictEqual(read.errorName, "QvdCorruptedError");
+    const { result } = await failedRead(files.kept);
+    assert.strictEqual(result.errorName, "QvdCorruptedError");
 
     // The file can't be opened now, but it is the same version: the header the read kept is used
     const reopenable = await makeUnopenable(files.kept);

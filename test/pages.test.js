@@ -5,6 +5,7 @@ const path = require("path");
 const vscode = require("vscode");
 const { pageDataOf } = require("./fakePage");
 const { recordingWebview } = require("./fakes");
+const { askBudget, readRows } = require("./readRows");
 
 // The ESM modules, imported in suiteSetup
 let openPager;
@@ -30,11 +31,8 @@ const sets = path.join(testData, "lego", "sets.qvd");
  * @returns {Promise<Array<Array<*>>>} The rows
  */
 async function everyRow(filePath) {
-  const result = await new QvdReader().read(filePath, 0);
-  assert.strictEqual(result.error, null);
-  const rows = result.data.map((row) => result.columns.map((column) => row[column]));
-  result.release();
-  return rows;
+  const { data, columns } = await readRows(filePath);
+  return data.map((row) => columns.map((column) => row[column]));
 }
 
 /**
@@ -196,8 +194,7 @@ suite("Page Test Suite", () => {
   });
 
   test("A page that doesn't fit in the memory left is refused, and fits once memory is free", async () => {
-    // qvdjs's budget is known once a read has asked for it
-    (await new QvdReader().read(colors, 1)).release();
+    await askBudget(colors);
     const pager = await openPager(sets);
     const release = guard.bookHeap(guard.knownBudget().bytes);
     try {
