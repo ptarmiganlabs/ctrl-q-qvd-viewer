@@ -163,13 +163,12 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "code");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.patterns.prefixes.length > 0);
-
-      // Check if 'ABC' or 'AB' is detected as a prefix
-      const hasABCPrefix = analysis.patterns.prefixes.some((p) =>
-        p.prefix.startsWith("AB")
-      );
-      assert.ok(hasABCPrefix, "Should detect ABC-related prefix");
+      // Not AB or A, which the same rows have, nor XYZ00, more than half of its values
+      assert.deepStrictEqual(analysis.patterns.prefixes, [
+        { prefix: "ABC", count: 3, percentage: "60.0" },
+        { prefix: "XYZ", count: 2, percentage: "40.0" },
+      ]);
+      assert.deepStrictEqual(analysis.patterns.suffixes, []);
     });
 
     test("Should detect common suffixes", () => {
@@ -178,20 +177,20 @@ suite("String Analysis Test Suite", () => {
         { email: "bob@example.com" },
         { email: "charlie@example.com" },
         { email: "david@test.com" },
-        { email: "eve@test.com" },
+        { email: "erica@test.com" },
       ];
 
       const analysis =
         qvdStringAnalysis.calculateStringAnalysis(data, "email");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.patterns.suffixes.length > 0);
-
-      // Check if '.com' is detected as a suffix
-      const hasComSuffix = analysis.patterns.suffixes.some((s) =>
-        s.suffix.includes("com")
-      );
-      assert.ok(hasComSuffix, "Should detect .com suffix");
+      // What all share, then the root of each part: as long as half of most of its values,
+      // 8 of the 17 and 19 characters, and 7 of the 14
+      assert.deepStrictEqual(analysis.patterns.suffixes, [
+        { suffix: ".com", count: 5, percentage: "100.0" },
+        { suffix: "mple.com", count: 3, percentage: "60.0" },
+        { suffix: "est.com", count: 2, percentage: "40.0" },
+      ]);
     });
   });
 
@@ -224,10 +223,9 @@ suite("String Analysis Test Suite", () => {
         qvdStringAnalysis.calculateStringAnalysis(data, "value");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(
-        analysis.characterComposition.specialCharPercentage > 0,
-        "Should detect special characters"
-      );
+      // ! ? @ and #, of 18 characters
+      assert.strictEqual(analysis.characterComposition.specialCharPercentage, 22.2);
+      assert.strictEqual(analysis.characterComposition.alphabeticPercentage, 77.8);
     });
 
     test("Should detect leading/trailing whitespace", () => {
@@ -262,10 +260,9 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "text");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(
-        analysis.characterComposition.nonAsciiCount > 0,
-        "Should detect non-ASCII characters"
-      );
+      // é, ï, 世 and 界, of 16 characters
+      assert.strictEqual(analysis.characterComposition.nonAsciiCount, 4);
+      assert.strictEqual(analysis.characterComposition.nonAsciiPercentage, 25);
     });
   });
 
@@ -367,8 +364,9 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "url");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.url.count >= 2); // At least https and http
-      assert.ok(analysis.formatDetection.url.samples.length > 0);
+      assert.strictEqual(analysis.formatDetection.url.count, 3);
+      assert.strictEqual(analysis.formatDetection.url.percentage, 100);
+      assert.deepStrictEqual(analysis.formatDetection.url.samples, data.map(({ url }) => url));
     });
 
     test("Says which values are URLs", () => {
@@ -430,7 +428,10 @@ suite("String Analysis Test Suite", () => {
         qvdStringAnalysis.calculateStringAnalysis(data, "phone");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.phone.count >= 2);
+      // The one of digits alone too, as every value of digits alone looks like a number
+      assert.strictEqual(analysis.formatDetection.phone.count, 3);
+      assert.deepStrictEqual(analysis.formatDetection.phone.countryBreakdown, { US: 3 });
+      assert.deepStrictEqual(analysis.formatDetection.phone.samples, data.map(({ phone }) => phone));
     });
 
     test("Should detect international phone numbers", () => {
@@ -444,12 +445,14 @@ suite("String Analysis Test Suite", () => {
         qvdStringAnalysis.calculateStringAnalysis(data, "phone");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.phone.count > 0);
+      assert.strictEqual(analysis.formatDetection.phone.count, 3);
+      assert.deepStrictEqual(analysis.formatDetection.phone.countryBreakdown, { UK: 1, DE: 1, FR: 1 });
+      assert.deepStrictEqual(analysis.formatDetection.phone.samples, data.map(({ phone }) => phone));
     });
   });
 
   suite("Format Detection - SSN", () => {
-    test("Should detect US SSN", () => {
+    test("Should detect US SSN, and an ITIN, which starts with 9", () => {
       const data = [
         { ssn: "123-45-6789" },
         { ssn: "987-65-4321" },
@@ -459,7 +462,9 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "ssn");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.ssn.count >= 2);
+      // The one of digits alone too, as others in the field have hyphens
+      assert.strictEqual(analysis.formatDetection.ssn.count, 3);
+      assert.deepStrictEqual(analysis.formatDetection.ssn.countryBreakdown, { US: 3 });
     });
   });
 
@@ -474,10 +479,11 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "date");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.dateString.count >= 2);
+      assert.strictEqual(analysis.formatDetection.dateString.count, 3);
+      assert.deepStrictEqual(analysis.formatDetection.dateString.patternBreakdown, { "YYYY-MM-DD": 3 });
     });
 
-    test("Should detect US date format", () => {
+    test("Should detect US date format, but not a year of two digits", () => {
       const data = [
         { date: "01/15/2023" },
         { date: "2/20/2023" },
@@ -487,7 +493,8 @@ suite("String Analysis Test Suite", () => {
       const analysis = qvdStringAnalysis.calculateStringAnalysis(data, "date");
 
       assert.strictEqual(analysis.isString, true);
-      assert.ok(analysis.formatDetection.dateString.count >= 2);
+      assert.strictEqual(analysis.formatDetection.dateString.count, 2);
+      assert.deepStrictEqual(analysis.formatDetection.dateString.samples, ["01/15/2023", "2/20/2023"]);
     });
   });
 
