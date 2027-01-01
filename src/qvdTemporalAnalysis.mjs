@@ -12,6 +12,7 @@ import { detectDateGaps } from "./temporal/gapDetection.mjs";
 import { leaveOutFarDates } from "./temporal/outliers.mjs";
 import { analyzeTimeSeries } from "./temporal/trendAnalysis.mjs";
 import { summarizeRows } from "./fieldSummary.mjs";
+import datesShown from "./webview/client/shownDate.js";
 
 /**
  * Whether a field of rows held in memory holds dates, as profiling decides a field's
@@ -118,20 +119,8 @@ export function calculateTemporalAnalysis(data, fieldName) {
   return temporalFrom(dates);
 }
 
-/**
- * A date of the temporal analysis, as its wall clock: a date is held in its UTC fields,
- * whatever the time zone (#158). The webview's script has its own copy
- * @param {string|number|Date|null} date - The date
- * @param {boolean} timestamps - Whether to show its time of day too
- * @returns {string} YYYY-MM-DD, or YYYY-MM-DD hh:mm:ss; N/A for none
- */
-export function shownDate(date, timestamps) {
-  if (date === null || date === undefined) {
-    return "N/A";
-  }
-  const iso = new Date(date).toISOString();
-  return timestamps ? iso.slice(0, 19).replace("T", " ") : iso.slice(0, 10);
-}
+// How a date of the analysis is shown, which the QVD editor's page needs too
+export const { shownDate } = datesShown;
 
 /**
  * Format date for display

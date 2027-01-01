@@ -5,8 +5,8 @@ import { join } from "path";
  * Utility functions for loading webview assets
  *
  * The libraries the webviews inline are copied from their npm packages into
- * dist/webview when the extension is built, and so are the webviews' own scripts, from
- * src/webview/client: see copyWebviewLibsPlugin in esbuild.js.
+ * dist/webview when the extension is built, and so are the webviews' own scripts and
+ * styles, from src/webview/client: see copyWebviewLibsPlugin in esbuild.js.
  */
 
 /**

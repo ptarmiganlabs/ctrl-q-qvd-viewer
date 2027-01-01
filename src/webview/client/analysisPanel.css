@@ -1,0 +1,53 @@
+/*
+ * The visual-analysis panel's styles, after Tabulator's and those in shared.css. The page
+ * inlines them: see visualAnalysisTemplate.mjs.
+ */
+
+body {
+    font-family: var(--vscode-font-family);
+    color: var(--vscode-foreground);
+    background-color: var(--vscode-editor-background);
+    padding: 20px;
+    margin: 0;
+}
+
+h1 {
+    font-size: 1.5em;
+    margin: 0 0 10px 0;
+    color: var(--vscode-foreground);
+}
+
+.source {
+    color: var(--vscode-descriptionForeground);
+    font-size: 0.9em;
+    margin-bottom: 20px;
+}
+
+.stats-container,
+.statistics-card,
+.quality-card {
+    margin-bottom: 20px;
+}
+
+.chart-container {
+    margin-bottom: 30px;
+    background-color: var(--vscode-editor-background);
+    padding: 20px;
+    border: 1px solid var(--vscode-panel-border);
+    border-radius: 4px;
+}
+
+.chart-container canvas {
+    max-height: 500px;
+}
+
+.table-container {
+    margin-top: 20px;
+}
+
+.table-title {
+    font-size: 1.1em;
+    font-weight: 600;
+    margin-bottom: 10px;
+    color: var(--vscode-foreground);
+}
