@@ -302,6 +302,21 @@
     width: 30px;
 }
 
+/* The score's tooltip explains the score, so its text is larger than a line of help. Its
+   icon is at the card's right edge: it opens to the left, within a narrow page too */
+.quality-header .quality-metric-tooltip {
+    left: auto;
+    right: 25px;
+    max-width: min(340px, calc(100vw - 110px));
+    font-size: 12px;
+    font-weight: normal;
+}
+
+.quality-header .quality-metric-tooltip::before {
+    left: auto;
+    right: -25px;
+}
+
 .quality-metric-help:hover .quality-metric-tooltip,
 .quality-metric-tooltip:hover {
     visibility: visible;
