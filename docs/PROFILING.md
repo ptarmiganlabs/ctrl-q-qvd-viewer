@@ -541,7 +541,7 @@ Profile dimension fields to understand their distribution:
 **Quality Insights:**
 - Cardinality: 2 unique values (0.002%) - Low Cardinality
 - Recommendation: Perfect dimension candidate for filtering
-- Distribution: Moderately Skewed (70/30 split)
+- Distribution: Very Even (70/30 split)
 - Completeness: 100% (no missing values)
 
 ### 2. Data Quality Checks
@@ -583,7 +583,7 @@ Understand field characteristics for optimization:
 **Quality Insights:**
 - `order_id`: High Cardinality (99.8%) - Excellent primary key candidate
 - `order_status`: Low Cardinality (0.025%) - Perfect dimension for filtering
-- Distribution Quality: `order_status` is highly skewed (80% "completed")
+- Distribution Quality: `order_status` is slightly skewed (80% "completed", 5% each of the others)
 - Both fields have 100% completeness
 
 ### 4. Quantitative Analysis
