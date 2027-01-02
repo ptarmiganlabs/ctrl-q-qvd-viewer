@@ -212,7 +212,7 @@ suite("Charts Test Suite", () => {
       [DARK, LIGHT],
       [LIGHT, DARK],
       [themes["Default High Contrast"], themes["Default High Contrast Light"]],
-      [LIGHT, themes["Quiet Light, 1.105.0"]],
+      [LIGHT, themes["Quiet Light, 1.107.0"]],
     ]) {
       const page = show(from);
       const other = show(to);

@@ -1,7 +1,7 @@
 /**
  * What VS Code's own themes give a webview's page: the --vscode-* variables that the
  * charts' colours come from, less their --vscode-. Read from the viewer's page in real
- * windows of VS Code 1.151.1, and 1.105.0 where it says so.
+ * windows of VS Code 1.151.1, and 1.107.0 where it says so.
  */
 
 module.exports = {
@@ -51,12 +51,12 @@ module.exports = {
     "editorHoverWidget-foreground": "#292929",
     "editorHoverWidget-border": "#0f4a85",
   },
-  "Quiet Light, 1.105.0": {
+  "Quiet Light, 1.107.0": {
     "editor-background": "#f5f5f5",
     foreground: "#616161",
     "charts-foreground": "#616161",
     "charts-lines": "rgba(97, 97, 97, 0.5)",
-    "charts-blue": "#1a85ff",
+    "charts-blue": "#0063d3",
     "charts-green": "#388a34",
     "editorHoverWidget-background": "#f3f3f3",
     "editorHoverWidget-foreground": "#616161",
