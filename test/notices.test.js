@@ -12,7 +12,7 @@ let noticeText;
 
 const root = path.join(__dirname, "..");
 const LINK = "[Explorer](command:workbench.view.explorer)";
-// What VS Code 1.105 and 1.151 make links of in a notification: parseLinkedText()
+// What VS Code 1.107 and 1.151 make links of in a notification: parseLinkedText()
 const LINK_REGEX = /\[([^\]]+)\]\(((?:https?:\/\/|command:|file:)[^)\s]+)(?: (["'])(.+?)(\3))?\)/gi;
 const linksIn = (text) => text.match(LINK_REGEX) ?? [];
 const asRead = (text) => text.replaceAll("\u2060", "");

@@ -134,7 +134,7 @@ Extensions for both client-managed Qlik Sense and Qlik Cloud:
 
 ### Requirements
 
-- **Visual Studio Code 1.105 or later**, released in October 2025. The extension runs in VS Code on Windows, macOS and Linux.
+- **Visual Studio Code 1.107 or later**, released in December 2025. The extension runs in VS Code on Windows, macOS and Linux.
 
 The extension supports the VS Code releases of at least the last 12 months. Once a quarter, its minimum moves up to the newest VS Code release that is at least 12 months old. An older VS Code keeps the last version of the extension that supports it, which the Marketplace offers it on its own.
 

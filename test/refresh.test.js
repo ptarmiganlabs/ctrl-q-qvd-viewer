@@ -18,7 +18,7 @@ const PATIENCE_MS = 45_000;
 const AGAIN_MS = 2500;
 
 // VS Code's API as the extension's modules import it: what require() gives is another
-// object in VS Code 1.105, so what a test replaces there wouldn't reach them
+// object in VS Code 1.107, so what a test replaces there wouldn't reach them
 let vscode;
 let QvdEditorProvider;
 let QvdReader;

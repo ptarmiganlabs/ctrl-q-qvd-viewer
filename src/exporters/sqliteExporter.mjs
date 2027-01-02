@@ -44,7 +44,7 @@ const SIDECAR_SUFFIXES = ["-journal"];
  * chicago_taxi_rides_2016_03.qvd made its export take 5.1 s rather than 4.7 s.
  *
  * A REAL's text is SQLite's own. Node 24's SQLite 3.53 writes it as sql.js's SQLite 3.54
- * did, such as "9007199254740991.0". Node 22's SQLite 3.50, in VS Code 1.105, writes 15
+ * did, such as "9007199254740991.0". Node 22's SQLite 3.50, in VS Code 1.107, writes 15
  * significant digits, "9.00719925474099e+15", so a number that needs more is rounded there.
  * @param {number} number - A cell's number
  * @returns {number|bigint} The value to bind
@@ -81,7 +81,7 @@ export async function exportToSQLite(data, filePath, options = {}) {
   const source = sourceOf(data);
   try {
     // Node's SQLite, loaded with the first SQLite export rather than with the extension:
-    // the Node of VS Code 1.105 prints a warning that it is experimental as it loads it,
+    // the Node of VS Code 1.107 prints a warning that it is experimental as it loads it,
     // and a Node without it fails this export, not the extension
     const { DatabaseSync } = await import("node:sqlite");
 

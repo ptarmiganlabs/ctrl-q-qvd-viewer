@@ -1901,7 +1901,7 @@ suite("Exporter Test Suite", () => {
       ["TEXT"],
     ]);
     // This SQLite's text for that REAL: '9007199254740991.0', as sql.js's SQLite 3.54
-    // stored it, in Node 24's SQLite 3.53; in Node 22's SQLite 3.50, as VS Code 1.105
+    // stored it, in Node 24's SQLite 3.53; in Node 22's SQLite 3.50, as VS Code 1.107
     // has, '9.00719925474099e+15', with 15 significant digits
     const [[realText]] = querySqlite(filePath, "SELECT CAST(9007199254740991.0 AS TEXT)");
     const stored = querySqlite(filePath, "SELECT typeof(int), int, typeof(real), real, typeof(mixed), mixed, typeof(flag), flag FROM data");
