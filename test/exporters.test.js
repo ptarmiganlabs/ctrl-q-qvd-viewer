@@ -2147,6 +2147,18 @@ suite("Exporter Test Suite", () => {
       ["rows", makeRows(3)],
       ["awkward", makeAwkwardRows()],
       ["edges", makeTextEdgeRows(9)],
+      // Values to escape, and some that look escaped; missing ones, and rows of none
+      [
+        "escapes",
+        [
+          { a: "a & b", b: "<b>", c: "]]>", d: "\"quoted\" 'too'", e: "" },
+          { a: "&amp;", b: "&amp;amp; &lt;", c: "&#13;\r\n\t", d: "  padded ", e: undefined },
+          { a: null, b: -0, c: 1e21, d: false, e: { an: "object" } },
+          {},
+          { e: "a lone \ud800 and \u{1f600}", _parent: "p", _name: "n", _type: "t", _elements: "e" },
+        ],
+      ],
+      ["empty", [{}]],
     ]) {
       const text = await exportText(xmlExporter.exportToXML, rows, `whole-${name}.xml`);
       const generated = /Generated: (\S+)/.exec(text)[1];
@@ -3291,6 +3303,38 @@ suite("Exporter Test Suite", () => {
       assert.strictEqual(xmlExporter.xmlElementName(" "), "_x0020_");
       assert.strictEqual(xmlExporter.xmlElementName("a:b"), "a_x003A_b");
       assert.strictEqual(xmlExporter.xmlElementName("ok-1.x"), "ok-1.x");
+    });
+
+    test("XML writes fields named as xml-js's own keys like any other (#306)", async () => {
+      // Read by xml-js's list form, in which a name is a value and never a key
+      const recordsOf = (text) =>
+        xmljs
+          .xml2js(text, { compact: false })
+          .elements.find(({ name }) => name === "data")
+          .elements.map(({ elements }) =>
+            elements.map(({ name, attributes, elements: inside }) => [
+              name,
+              attributes?.nil === "true" ? null : (inside ?? []).map(({ type, text }) => `${type}: ${text}`).join(),
+            ])
+          );
+      // Those its compact form takes for something else, and those its code or a plain
+      // object trips over
+      const names = ["_text", "_comment", "_cdata", "_doctype", "_declaration", "_instruction", "_attributes", "hasOwnProperty", "__proto__"];
+      const values = names.map((name) => `the value of ${name}`);
+      const qvd = path.join(outputDir, "reserved.qvd");
+      await new QvdDataFrame([values, names.map(() => null)], names).toQvd(qvd, { allowedDir: outputDir });
+
+      assert.deepStrictEqual(recordsOf(fs.readFileSync(await exportQvd(qvd, "xml"), "utf8")), [
+        names.map((name, i) => [name, `text: ${values[i]}`]),
+        names.map((name) => [name, null]),
+      ]);
+
+      // Keys that a row given in an array has beyond the columns
+      const rows = [{ Id: 1 }, Object.fromEntries([["Id", 2], ...names.map((name, i) => [name, values[i]])])];
+      assert.deepStrictEqual(recordsOf(await exportText(xmlExporter.exportToXML, rows, "reserved-extra.xml")), [
+        [["Id", "text: 1"]],
+        [["Id", "text: 2"], ...names.map((name, i) => [name, `text: ${values[i]}`])],
+      ]);
     });
 
     test("XML gives each column an element of its own, and writes a row's own keys only", async () => {
