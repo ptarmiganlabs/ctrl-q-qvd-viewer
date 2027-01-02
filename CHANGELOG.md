@@ -4,6 +4,32 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.7.2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.7.1...v1.7.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **export:** export 9007199254740991 and its negative to Avro ([de91d4a](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/de91d4a2b0e9144c4d788d1a4c655bdeec233c2a))
+* **export:** export field names that differ only in case, such as id and ID, to SQLite ([fa58064](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/fa58064629d2c3f7b1994dbf01f4af882505c7bf))
+* **export:** keep "&amp;" and carriage returns in the values of an XML export ([f70cf98](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/f70cf98345bc937241d1ea67dab4c3b57a3d34e5))
+* **export:** keep control characters in Excel files, and the rows after U+FFFE or U+FFFF ([5642a84](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/5642a841a0ad7e0feb1c3744f0a7fe049b42e945)), refs [#302](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/302)
+* **export:** keep the sign of large negative whole numbers in Avro exports ([3035f1b](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/3035f1b6ae1f6e253d696508d7bef55900aa39ea))
+* **export:** keep the values of a field named __proto__ in every format ([93ccf50](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/93ccf50ee52eb8e9a41e885fbb591a74fc513d15))
+* **export:** keep the values of fields named _text, _comment and the like in XML ([41a2345](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/41a2345fcccd22fecf99bed967ac5072a213a0d2))
+* **profiling:** give quality scores that match their level, colour and documentation, so a QVD's scores change ([a4a48de](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/a4a48de3c016f966194a436495146aa96e4b9b8f)), refs [#305](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/305)
+* **profiling:** show all of the help next to the quality score on the analysis page ([e2d021f](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/e2d021f7fa833515f6b79c1d49978e6c5f96ac44))
+
+
+### Documentation
+
+* merge Dependabot's PRs with an empty merge commit, not with rebase ([82a832e](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/82a832ecba1548c8b73eda67e6615819d40db34f))
+* **profiling:** name the spread of two examples as the card does ([cbffcb3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/cbffcb3300ee909ef59abb39b24b3d84e1289c60))
+
+
+### Miscellaneous
+
+* require VS Code 1.107 or later ([382326a](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/382326a8c23d6185c458299e3ff275005e638255)), refs [#298](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/298)
+
 ## [1.7.1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.7.0...v1.7.1) (2027-01-02)
 
 
