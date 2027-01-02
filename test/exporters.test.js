@@ -9,6 +9,9 @@ const Papa = require("papaparse");
 const { DatabaseSync } = require("node:sqlite");
 const zlib = require("node:zlib");
 const yaml = require("js-yaml");
+// ExcelJS's own parser, which treats line ends and references as XML 1.0 says, where
+// xml-js's keeps a plain carriage return
+const { SaxesParser } = require("saxes");
 const xmljs = require("xml-js");
 const { buildOptions } = require("../esbuild.js");
 const { parquetAnnotations, parquetFooter, readParquet } = require("./parquetFile.js");
@@ -2147,12 +2150,13 @@ suite("Exporter Test Suite", () => {
       ["rows", makeRows(3)],
       ["awkward", makeAwkwardRows()],
       ["edges", makeTextEdgeRows(9)],
-      // Values to escape, and some that look escaped; missing ones, and rows of none
+      // Values to escape, missing ones, and rows of none. None holds &amp; or a carriage
+      // return, which xml-js writes so that they read back as something else (#306)
       [
         "escapes",
         [
           { a: "a & b", b: "<b>", c: "]]>", d: "\"quoted\" 'too'", e: "" },
-          { a: "&amp;", b: "&amp;amp; &lt;", c: "&#13;\r\n\t", d: "  padded ", e: undefined },
+          { a: "&lt;", b: "& &gt;", c: "&#13;\n\t", d: "  padded ", e: undefined },
           { a: null, b: -0, c: 1e21, d: false, e: { an: "object" } },
           {},
           { e: "a lone \ud800 and \u{1f600}", _parent: "p", _name: "n", _type: "t", _elements: "e" },
@@ -3335,6 +3339,52 @@ suite("Exporter Test Suite", () => {
         [["Id", "text: 1"]],
         [["Id", "text: 2"], ...names.map((name, i) => [name, `text: ${values[i]}`])],
       ]);
+    });
+
+    test("XML values read back as they were, with text that looks escaped and carriage returns too (#306)", async () => {
+      /**
+       * The text of each element within a record, as a parser that follows XML 1.0 reads it
+       * @param {string} text - The document
+       * @returns {Array<string>} The texts, in order
+       */
+      const textsIn = (text) => {
+        const texts = [];
+        let current = "";
+        const parser = new SaxesParser();
+        parser.on("opentag", () => (current = ""));
+        parser.on("text", (part) => (current += part));
+        parser.on("closetag", ({ name }) => name === "Value" && texts.push(current));
+        parser.write(text).close();
+        return texts;
+      };
+      // The parser does as the standard says: it turns a plain carriage return into a line
+      // feed, keeps one given by reference, and unescapes once
+      assert.deepStrictEqual(
+        textsIn("<r><Value>a\r\nb\rc</Value><Value>a&#xD;\nb&#xD;c</Value><Value>&amp;amp;</Value></r>"),
+        ["a\nb\nc", "a\r\nb\rc", "&amp;"]
+      );
+
+      const values = [
+        "A &amp; B",
+        "&amp;lt;",
+        "&amp;amp;",
+        "&lt;b&gt;",
+        "&#xD;",
+        "a & b &",
+        "a\r\nb",
+        "a\rb",
+        "\r",
+        "a\nb",
+        "a\tb",
+        "  both ends  ",
+        "]]>",
+        "<b>\"quoted\" 'too'</b>",
+        "",
+      ];
+      const text = await exportText(xmlExporter.exportToXML, values.map((value) => ({ Value: value })), "values.xml");
+      assert.deepStrictEqual(textsIn(text), values);
+      assert.ok(text.includes("<Value>A &amp;amp; B</Value>"));
+      assert.ok(text.includes("<Value>a&#xD;\nb</Value>"));
     });
 
     test("XML gives each column an element of its own, and writes a row's own keys only", async () => {

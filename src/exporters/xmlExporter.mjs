@@ -143,19 +143,21 @@ function xmlText(text) {
 }
 
 /**
- * A value's text as an element holds it, escaped as xml-js did when it wrote the records
+ * A value's text as an element holds it, so that a parser reads back the same text. Text
+ * that looks escaped already, such as &amp;, is escaped like any other, and a carriage
+ * return is a reference, as a parser reads a plain one as a line feed (#306)
  * @param {string} text - The text
  * @returns {string} The text between an element's tags
  */
 function escapedText(text) {
-  if (!/[&<>]/.test(text)) {
+  if (!/[&<>\r]/.test(text)) {
     return text;
   }
   return text
-    .replace(/&amp;/g, "&")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
+    .replace(/>/g, "&gt;")
+    .replace(/\r/g, "&#xD;");
 }
 
 /**
