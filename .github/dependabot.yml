@@ -15,8 +15,11 @@ updates:
     versioning-strategy: increase
     # fix(deps) for what esbuild bundles into the extension, so release-please lists it.
     # chore(deps-dev) for the tooling, which never reaches users.
-    # Merge these PRs with rebase: the PR title is the same subject, and a merge commit
-    # repeats it, so release-please would list each update twice.
+    # Merge these PRs with a merge commit that has an empty body (gh pr merge --merge --body "").
+    # Its usual body is the PR title, the same subject as the commit's, so release-please
+    # would list each update twice. Not with rebase, which leaves unsigned commits on main.
+    # If the commit is older than the last release, comment "@dependabot rebase" on the PR
+    # first: release-please doesn't read older commits, so the update would not be listed.
     commit-message:
       prefix: fix
       prefix-development: chore

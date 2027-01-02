@@ -246,7 +246,8 @@ Add these to your README.md:
 ### Dependency Security
 
 - Dependabot opens version updates every week, as set in `.github/dependabot.yml`, and security updates when an advisory affects a dependency
-- Merge Dependabot's PRs with rebase. Their title is a Conventional Commits subject, so a merge commit would put each update in the changelog twice
+- Merge Dependabot's PRs with a merge commit that has an empty body: `gh pr merge <number> --merge --body ""`. The body is otherwise the PR's title, which is a Conventional Commits subject, so the changelog would list the update twice. Don't use GitHub's rebase merge, which leaves unsigned commits on `main`
+- If a Dependabot PR's commit is older than the last release, comment `@dependabot rebase` on the PR and wait for its checks before you merge it. release-please doesn't read commits older than the last release, so the changelog would leave the update out
 - Review and merge security updates
 - Keep Node.js version current
 - Monitor SBOM for vulnerabilities
