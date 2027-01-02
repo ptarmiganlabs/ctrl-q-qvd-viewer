@@ -289,8 +289,10 @@ Every profiled field includes a comprehensive data quality assessment with actio
   - 🟢 **Green (80-100)**: Good quality data
   - 🟡 **Yellow (50-79)**: Fair quality with warnings
   - 🔴 **Red (0-49)**: Poor quality requiring attention
-- **Quality Level**: Good, Fair, or Poor classification
-- **Issues & Warnings**: Specific problems and recommendations
+- **Quality Level**: Good, Fair, or Poor, which the color always follows
+- **Issues & Warnings**: What keeps the field from being Good. A Poor field always has an issue, and a Fair one a warning
+
+[Understanding Quality Scores](#understanding-quality-scores) says what counts, and the **?** next to the score says it in the extension.
 
 #### Completeness Metrics
 - **Non-Null Percentage**: Percentage of values that are not null or undefined
@@ -554,8 +556,8 @@ Identify data issues through profiling:
 **Example:** Discover that a `country` field has 15 variations of "United States" due to inconsistent data entry.
 
 **Quality Insights:**
-- Quality Score: 65/100 (Fair)
-- Warning: 12% of values are null
+- Quality Score: 77/100 (Fair)
+- Warning: 12.0% of values are missing
 - Cardinality: Medium (127 unique values for 195 countries)
 - Top Duplicates: Multiple variants of same country names
 - Recommendation: Standardize country names to improve quality
@@ -564,7 +566,7 @@ Identify data issues through profiling:
 - Mean: 22.5°C, Median: 21.8°C (slightly right-skewed)
 - 15 outliers (0.3%) detected above 45°C
 - Standard deviation: 8.2°C indicates moderate variability
-- Quality Score: 88/100 (Good)
+- Quality Score: 95/100 (Good)
 - Completeness: 97.5% (2.5% missing)
 
 ### 3. Performance Optimization
@@ -686,25 +688,35 @@ The profiling feature provides similar insights to Qlik Sense's field profiling,
 
 ### Understanding Quality Scores
 
-The quality score (0-100) is calculated based on multiple factors:
+The quality score says how complete a field's values are, and how evenly spread. Use it to find the fields to look at first. Three things count, and the worst of them decides the level. One share of rows below the limit for Fair is enough for Poor:
 
-**High Quality (80-100)** 🟢
-- ≥90% completeness (non-null values)
-- ≥80% fill rate (populated values)
-- Reasonably even distribution
-- No critical data issues
+| Level | Score | Rows not null | Rows with a value | Evenness Score |
+| --- | --- | --- | --- | --- |
+| 🟢 **Good** | 80-100 | 90% or more | 80% or more | 30% or more |
+| 🟡 **Fair** | 50-79 | 70% or more | 50% or more | Any |
+| 🔴 **Poor** | 0-49 | Less than 70% | Less than 50% | Any |
 
-**Fair Quality (50-79)** 🟡
-- 70-90% completeness
-- Some missing or empty values
-- May have distribution concerns
-- Requires monitoring
+- **Rows not null** is the card's Non-Null %.
+- **Rows with a value** is its Fill Rate: rows that are neither null nor empty text. Empty text counts less than nulls, so its limits are lower.
+- **Evenness Score** is below 30% when a few values make up nearly all rows, as when 99 of 100 rows hold the same one. A field with one value in every row is constant, not uneven, and loses nothing for it.
 
-**Poor Quality (0-49)** 🔴
-- <70% completeness
-- Significant missing data
-- Critical data issues
-- Immediate attention needed
+Cardinality and uniqueness don't count.
+
+Within a level, the score follows the shares, and the lowest of these is the field's score, rounded down:
+
+- **Rows not null**: 100% gives 100, 90% gives 80, 70% gives 50 and 0% gives 0, in straight lines between them
+- **Rows with a value**: the share itself, so 65% gives 65
+- **Evenness Score below 30%**: 79 at most
+
+| Field | Score |
+| --- | --- |
+| 1 of 5 values is null | 65, Fair |
+| 35 of 100 values are null | 46, Poor |
+| 35 of 100 values are empty text | 65, Fair |
+| 4 of 5 values are empty text | 20, Poor |
+| 99 of 100 rows hold the same value | 79, Fair |
+
+A low score can be fine: a field that is meant to be mostly empty, such as an end date or a comment, gets one too.
 
 ### Cardinality Classification Guide
 

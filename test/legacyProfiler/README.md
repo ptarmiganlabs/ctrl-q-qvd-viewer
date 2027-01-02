@@ -55,3 +55,9 @@ applies to these modules' results before they are compared:
     Replaced in the same fields only.
   - **Percentages of characters** are of code points, as lengths are, so that an emoji is
     one character and not half of one. Replaced in the same fields only.
+- #305: a field's quality score, level and colour come from one set of limits, those of
+  `docs/PROFILING.md`, and its issues and warnings from the same. `currentAssessment()`
+  gives a field the assessment that `src/qvdDataQuality.mjs` makes of the frozen profiler's
+  own counts and evenness. The test still fails if profiling a file in chunks gives it
+  others, and every other quality metric is still the frozen modules' own.
+  `test/dataQuality.test.js` checks the assessment itself, against scores written out.

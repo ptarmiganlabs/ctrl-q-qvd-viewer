@@ -13,6 +13,24 @@ const CARDINALITY_THRESHOLDS = {
 };
 
 /**
+ * What a field needs to be Good, and to be Fair: below that it is Poor (#305). Percent of
+ * all the field's rows, but for evenness, which is the field's Evenness Score in percent.
+ * The score, the level, its colour, the issues and warnings, and the help on the card all
+ * come from these. docs/PROFILING.md gives them too, and a test compares the two
+ */
+export const QUALITY_LIMITS = {
+  // Rows that aren't null
+  notNull: { good: 90, fair: 70 },
+  // Rows with a value: neither null nor empty text
+  withValue: { good: 80, fair: 50 },
+  // Below this, a few values make up nearly all rows. It makes no field Poor
+  evenness: { good: 30 },
+};
+
+/** The lowest score of a Good field, and of a Fair one: what a field just at a limit gets */
+export const QUALITY_SCORES = { good: 80, fair: 50 };
+
+/**
  * Calculate completeness metrics for a field
  * @param {number} totalRows - Number of rows
  * @param {number} nullCount - Number of null or undefined values
@@ -263,88 +281,91 @@ function calculateDistributionQuality(valueCounts, totalNonNull) {
 }
 
 /**
- * Get quality status color based on metrics
- * @param {Object} metrics - Quality metrics
- * @returns {string} Color code (green/yellow/red)
+ * Whether a share of the rows is at least a limit, without rounding
+ * @param {number} count - The rows counted
+ * @param {number} totalRows - All rows, at least 1
+ * @param {number} percent - The limit
+ * @returns {boolean} True at the limit and above it
  */
-function getQualityColor(metrics) {
-  const { completeness, distribution } = metrics;
-
-  // Red flags (critical issues)
-  if (completeness.nonNullPercentage < 50) {
-    return "red"; // More than 50% missing
-  }
-  if (completeness.fillRate < 30) {
-    return "red"; // Very low fill rate
-  }
-
-  // Yellow flags (warnings)
-  if (completeness.nonNullPercentage < 90) {
-    return "yellow"; // More than 10% missing
-  }
-  if (completeness.fillRate < 80) {
-    return "yellow"; // Low fill rate
-  }
-  if (distribution.isSkewed && distribution.evennessScore < 0.3) {
-    return "yellow"; // Highly skewed distribution
-  }
-
-  // Green (good quality)
-  return "green";
+function reaches(count, totalRows, percent) {
+  return count * 100 >= percent * totalRows;
 }
 
 /**
- * Generate overall quality assessment
- * @param {Object} metrics - Quality metrics
- * @returns {Object} Assessment with score and summary
+ * The points a share of the rows gives: 100 for all rows, the lowest Good score at the
+ * limit for Good, the lowest Fair score at the limit for Fair, 0 for no rows, and in a
+ * straight line between them
+ * @param {number} count - The rows counted
+ * @param {number} totalRows - All rows, at least 1
+ * @param {{good: number, fair: number}} limits - The limits, in percent
+ * @returns {number} The points, rounded down, so that they never reach a level the share doesn't
  */
-function generateQualityAssessment(metrics) {
+function pointsFor(count, totalRows, { good, fair }) {
+  const [from, to, low, high] = reaches(count, totalRows, good)
+    ? [good, 100, QUALITY_SCORES.good, 100]
+    : reaches(count, totalRows, fair)
+      ? [fair, good, QUALITY_SCORES.fair, QUALITY_SCORES.good]
+      : [0, fair, 0, QUALITY_SCORES.fair];
+  // Whole numbers up to the one division: 29 / 100 * 100 is less than 29, and would round
+  // down to 28
+  return Math.floor(
+    (low * totalRows * (to - from) + (count * 100 - from * totalRows) * (high - low)) / (totalRows * (to - from))
+  );
+}
+
+/**
+ * Assess a field's quality: its score, the level and colour that follow from the score,
+ * and why it isn't higher
+ * The score is the lowest of what the rows that aren't null, the rows with a value and
+ * the spread of the values allow. A level below Good always has an issue or a warning.
+ * @param {number} totalRows - Number of rows, at least 1
+ * @param {Object} completeness - Completeness metrics
+ * @param {Object} distribution - Distribution quality metrics
+ * @returns {{qualityScore: number, qualityLevel: string, issues: Array<string>, warnings: Array<string>, color: string}}
+ *   The assessment
+ */
+export function assessQuality(totalRows, completeness, distribution) {
   const issues = [];
   const warnings = [];
-  let qualityScore = 100;
+  const { notNull, withValue, evenness } = QUALITY_LIMITS;
+  const notNullRows = totalRows - completeness.missingCount;
+  const valueRows = notNullRows - completeness.emptyStringCount;
 
-  const { completeness, distribution } = metrics;
-
-  // Completeness checks
-  if (completeness.nonNullPercentage < 50) {
-    issues.push("Critical: More than 50% of values are missing");
-    qualityScore -= 40;
-  } else if (completeness.nonNullPercentage < 90) {
-    warnings.push(
-      `${completeness.missingPercentage.toFixed(1)}% of values are missing`
-    );
-    qualityScore -= 10;
+  const missing = `${completeness.missingPercentage.toFixed(1)}% of values are missing`;
+  if (!reaches(notNullRows, totalRows, notNull.fair)) {
+    issues.push(`Critical: ${missing}`);
+  } else if (!reaches(notNullRows, totalRows, notNull.good)) {
+    warnings.push(missing);
   }
 
   // The fill rate counts the nulls too, which the checks above have covered, so it is
-  // an issue only where the empty strings take it below a threshold the nulls don't
-  if (completeness.fillRate < 50 && completeness.nonNullPercentage >= 50) {
+  // an issue only where the empty strings take it below a limit the nulls don't
+  const emptyTextTakesItBelow = (limit) =>
+    !reaches(valueRows, totalRows, limit) && reaches(notNullRows, totalRows, limit);
+  if (emptyTextTakesItBelow(withValue.fair)) {
     issues.push("Critical: Low fill rate with many empty strings");
-    qualityScore -= 20;
-  } else if (completeness.fillRate < 80 && completeness.nonNullPercentage >= 80) {
-    warnings.push(
-      `Fill rate is ${completeness.fillRate.toFixed(1)}% (many empty strings)`
-    );
-    qualityScore -= 5;
+  } else if (emptyTextTakesItBelow(withValue.good)) {
+    warnings.push(`Fill rate is ${completeness.fillRate.toFixed(1)}% (many empty strings)`);
   }
 
-  // Distribution checks
-  if (distribution.isSkewed && distribution.evennessScore < 0.3) {
+  // A field of one value has an evenness of 0, but isn't skewed (#238)
+  const uneven = distribution.isSkewed && distribution.evennessScore < evenness.good / 100;
+  if (uneven) {
     warnings.push(`Distribution is ${distribution.skewness.toLowerCase()}`);
-    qualityScore -= 5;
   }
 
-  // Ensure score doesn't go below 0
-  qualityScore = Math.max(0, qualityScore);
-
-  return {
-    qualityScore,
-    qualityLevel:
-      qualityScore >= 80 ? "Good" : qualityScore >= 50 ? "Fair" : "Poor",
-    issues,
-    warnings,
-    color: getQualityColor(metrics),
-  };
+  const qualityScore = Math.min(
+    pointsFor(notNullRows, totalRows, notNull),
+    pointsFor(valueRows, totalRows, withValue),
+    uneven ? QUALITY_SCORES.good - 1 : 100
+  );
+  const [qualityLevel, color] =
+    qualityScore >= QUALITY_SCORES.good
+      ? ["Good", "green"]
+      : qualityScore >= QUALITY_SCORES.fair
+        ? ["Fair", "yellow"]
+        : ["Poor", "red"];
+  return { qualityScore, qualityLevel, issues, warnings, color };
 }
 
 /**
@@ -384,7 +405,7 @@ function metricsOf(totalRows, uniqueValues, nullCount, emptyStringCount, uniquen
   };
 
   // Generate overall assessment
-  const assessment = generateQualityAssessment(metrics);
+  const assessment = assessQuality(totalRows, completeness, distribution);
 
   return {
     ...metrics,

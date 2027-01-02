@@ -15,6 +15,7 @@ let legacyGaps;
 let legacyTrends;
 let cellValue;
 let qvdDates;
+let dataQuality;
 let dateDetection;
 let temporalAnalysis;
 let dateRange;
@@ -113,36 +114,42 @@ function markedNoValueRow(field) {
 
 /**
  * A field's reference result with #238 made: a field of one value is constant, not
- * "Highly Skewed". It has no skew warning, gets back the 5 points that warning cost,
- * and isn't yellow for it.
+ * "Highly Skewed". Its assessment, which that changed too, is what currentAssessment() gives.
  * @param {object} field - The frozen profiler's result for one field
  * @returns {object} The result profiling gives since #238
  */
 function constantNotSkewed(field) {
   const quality = field.qualityMetrics;
-  const { distribution, completeness, assessment } = quality ?? {};
+  const { distribution } = quality ?? {};
   if (distribution?.skewness !== "Highly Skewed" || distribution.maxEntropy !== 0) {
     return field;
   }
-  assert.ok(assessment.qualityScore > 0, "a score held at 0 can't say what the warning took off it");
-  const qualityScore = Math.min(100, assessment.qualityScore + 5);
-  // Skew is the last yellow flag: yellow for it alone, the field is green now
-  const yellowForSkewAlone =
-    assessment.color === "yellow" && completeness.nonNullPercentage >= 90 && completeness.fillRate >= 80;
   return {
     ...field,
     qualityMetrics: {
       ...quality,
       distribution: { ...distribution, isSkewed: false, skewness: "Constant (one value)" },
-      assessment: {
-        ...assessment,
-        qualityScore,
-        qualityLevel: qualityScore >= 80 ? "Good" : qualityScore >= 50 ? "Fair" : "Poor",
-        warnings: assessment.warnings.filter((warning) => warning !== "Distribution is highly skewed"),
-        color: yellowForSkewAlone ? "green" : assessment.color,
-      },
     },
   };
+}
+
+/**
+ * A field's reference result with #305 made: its score, level, colour, issues and warnings
+ * are what src/qvdDataQuality.mjs says of the frozen profiler's own counts and evenness.
+ * The identity test still fails if profiling a file in chunks gives it others, and every
+ * number but the score is the frozen profiler's. test/dataQuality.test.js checks the
+ * assessment on its own, against results written out.
+ * @param {object} field - The field's results, made as constantNotSkewed() makes them
+ * @param {number} totalRows - The rows profiled
+ * @returns {object} The result profiling gives since #305
+ */
+function currentAssessment(field, totalRows) {
+  const quality = field.qualityMetrics;
+  if (!quality?.assessment) {
+    return field;
+  }
+  const assessment = dataQuality.assessQuality(totalRows, quality.completeness, quality.distribution);
+  return { ...field, qualityMetrics: { ...quality, assessment } };
 }
 
 /**
@@ -440,7 +447,8 @@ function referenceProfile(data, fieldNames, qvd) {
     fields: result.fields.map((field) => {
       const fieldQvd = { raw: qvd?.raw[field.fieldName], tags: qvd?.tags[field.fieldName] };
       const oneKind = internationalStrings(oneKindWithDates(field, data, fieldQvd), data);
-      return markedNoValueRow(constantNotSkewed(calendarCadence(oneKind, data, fieldQvd)));
+      const notSkewed = constantNotSkewed(calendarCadence(oneKind, data, fieldQvd));
+      return markedNoValueRow(currentAssessment(notSkewed, data.length));
     }),
   };
 }
@@ -488,6 +496,7 @@ suite("Profiling Identity Test Suite", function () {
     legacyTrends = await import("./legacyProfiler/temporal/trendAnalysis.mjs");
     cellValue = await import("../src/cellValue.mjs");
     qvdDates = await import("../src/qvdDates.mjs");
+    dataQuality = await import("../src/qvdDataQuality.mjs");
     dateDetection = await import("../src/temporal/dateDetection.mjs");
     temporalAnalysis = await import("../src/qvdTemporalAnalysis.mjs");
     dateRange = await import("../src/temporal/dateRange.mjs");
