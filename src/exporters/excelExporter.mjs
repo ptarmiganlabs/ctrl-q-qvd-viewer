@@ -38,6 +38,26 @@ export const memoryCost = {
   chunkCells: CHUNK_CELLS,
 };
 
+// What a cell's text can't hold as it is: the characters XML has no place for, with
+// U+007F, which ExcelJS would drop along with them, and an underscore that starts what a
+// reader would take for one of them, escaped already or about to be.
+// A tab, a line feed and a carriage return aren't among them: a cell holds lines as they are
+// eslint-disable-next-line no-control-regex
+const ESCAPED = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff]|_(?=x[0-9a-f]{4}[_\0-\x08\x0b\x0c\x0e-\x1f\x7f\ufffe\uffff])/gi;
+
+/**
+ * Text with the characters a cell can't hold as they are written the way Excel writes
+ * them: _xHHHH_, the character's code in hex (ST_Xstring in ECMA-376). Text that looks
+ * like that already has its underscore written so, as _x005F_, or it would be read as
+ * the character. ExcelJS reads these, but on its own drops the control characters, and
+ * writes U+FFFE and U+FFFF as they are, where a reader gives up or ends the sheet (#302).
+ * @param {string} text - The text
+ * @returns {string} The text to write, the same one if nothing in it needs this
+ */
+function escapedText(text) {
+  return text.replace(ESCAPED, (char) => `_x${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}_`);
+}
+
 /**
  * Text as a cell value that the streaming writer writes as an inline string
  * A plain string it writes as t="str", a formula's result, which leaves out the
@@ -48,7 +68,7 @@ export const memoryCost = {
  * @returns {{richText: Array<{text: string}>}} The cell value
  */
 function inlineText(text) {
-  return { richText: [{ text }] };
+  return { richText: [{ text: escapedText(text) }] };
 }
 
 /**
