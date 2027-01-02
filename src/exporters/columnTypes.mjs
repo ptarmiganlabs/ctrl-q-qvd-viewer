@@ -8,6 +8,8 @@ import { CELLS_PER_YIELD, nextTurn } from "../memoryGuard.mjs";
  * @property {boolean} hasBlank - Some value is blank text
  * @property {boolean} hasNumber - Some value is a number
  * @property {boolean} allIntegers - Every number is a safe integer
+ * @property {boolean} hasFarthestInteger - Some number is 2^53 - 1 or its negative, the
+ *   safe integers farthest from 0, which Avro's long doesn't take
  * @property {boolean} hasString - Some value is text, counting blank text unless it is null
  * @property {boolean} hasBoolean - Some value is a boolean
  * @property {boolean} hasDate - Some value is a Date
@@ -39,6 +41,7 @@ export function emptyColumnType() {
     hasBlank: false,
     hasNumber: false,
     allIntegers: true,
+    hasFarthestInteger: false,
     hasString: false,
     hasBoolean: false,
     hasDate: false,
@@ -67,6 +70,8 @@ export function takeColumnValue(typeInfo, value) {
     // Beyond 2^53 an integer may already be rounded, and beyond 2^63 it overflows 64 bits
     if (!Number.isSafeInteger(value)) {
       typeInfo.allIntegers = false;
+    } else if (value === Number.MAX_SAFE_INTEGER || value === Number.MIN_SAFE_INTEGER) {
+      typeInfo.hasFarthestInteger = true;
     }
   } else if (typeof value === "string") {
     typeInfo.hasString = true;

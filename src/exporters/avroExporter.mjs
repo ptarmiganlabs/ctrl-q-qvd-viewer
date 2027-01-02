@@ -141,7 +141,9 @@ export async function exportToAvro(data, filePath, options = {}) {
           avroType = { type: "long", logicalType: zoned ? "timestamp-millis" : "local-timestamp-millis" };
         }
       } else if (typeInfo.hasNumber) {
-        avroType = typeInfo.allIntegers ? "long" : "double";
+        // avsc's long stops one short of 2^53 - 1 and its negative, which a double holds
+        // exactly (#306)
+        avroType = typeInfo.allIntegers && !typeInfo.hasFarthestInteger ? "long" : "double";
       } else if (typeInfo.hasBoolean) {
         avroType = "boolean";
       } else {

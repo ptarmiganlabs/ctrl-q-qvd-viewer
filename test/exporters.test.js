@@ -3184,6 +3184,38 @@ suite("Exporter Test Suite", () => {
       assert.deepStrictEqual(querySqlite(file, "SELECT * FROM data"), [row]);
     });
 
+    test("Avro writes a field with a whole number that its long can't take as doubles, exactly (#306)", async () => {
+      const farthest = Number.MAX_SAFE_INTEGER;
+      const columns = {
+        Most: [farthest, 1, 2],
+        Least: [3, -farthest, 4],
+        WithNull: [5, null, farthest],
+        WithDecimal: [farthest, 0.5, 6],
+        WithText: [farthest, "text", 7],
+        // Stays whole numbers
+        Within: [farthest - 1, -(2 ** 52), 8],
+      };
+      const names = Object.keys(columns);
+      const rows = [0, 1, 2].map((r) => names.map((name) => columns[name][r]));
+      const qvd = path.join(outputDir, "farthest.qvd");
+      await new QvdDataFrame(rows, names).toQvd(qvd, { allowedDir: outputDir });
+
+      const { fileSchema, records } = await decodeAvro(fs.readFileSync(await exportQvd(qvd, "avro")));
+
+      assert.deepStrictEqual(Object.fromEntries(fileSchema.fields.map(({ name, type }) => [name, type])), {
+        Most: "double",
+        Least: "double",
+        WithNull: ["null", "double"],
+        WithDecimal: "double",
+        WithText: "string",
+        Within: "long",
+      });
+      assert.deepStrictEqual(
+        records.map((record) => names.map((name) => record[name])),
+        rows.map((row) => row.map((value, c) => (names[c] === "WithText" ? String(value) : value)))
+      );
+    });
+
     test("An XML name keeps text that looks encoded apart from an encoded character", () => {
       assert.strictEqual(xmlExporter.xmlElementName("_x0020_"), "_x005F_x0020_");
       assert.strictEqual(xmlExporter.xmlElementName(" "), "_x0020_");
