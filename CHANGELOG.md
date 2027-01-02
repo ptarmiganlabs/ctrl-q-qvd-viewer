@@ -4,6 +4,62 @@ All notable changes to the Ctrl-Q QVD Viewer extension will be documented in thi
 
 The format is based on [Keep a Changelog](http://keepachangelog.com/).
 
+## [1.7.1](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.7.0...v1.7.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **viewer:** log a field's name as it is in the page's console ([06fbbd2](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/06fbbd2ead884496351888066ff80aff6e9b36e9))
+
+
+### Documentation
+
+* **profiling:** give the rules for low cardinality and for prefixes as they are ([0b4c887](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/0b4c8873daf118290866a7756a17253004c60f9d))
+* **testing:** describe the tests there are, and how to run and write them ([dc9faf3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/dc9faf31cd61e3cab8680655765a48d452323a1d)), refs [#174](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/174)
+
+
+### Miscellaneous
+
+* remove files nothing uses, and keep the large test files ignored by pattern ([82944d3](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/82944d3362141580de97c43f7fe09f77cd3a912e)), refs [#177](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/177)
+
+
+### Code Refactoring
+
+* **reader:** remove the whole-file read that nothing in the viewer uses any more ([77d8d23](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/77d8d23482dca22c98aa9db7798912b2d358b203)), refs [#177](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/177)
+* **viewer:** copy and inline the pages' own files by folder and by name ([9ff4e3c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9ff4e3c062b4d259439bd7b67b01656e6957768d))
+* **viewer:** give the chart of a file's structure a script file of its own ([2ffdc03](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/2ffdc0351e7a1ba67a56819588efaf93bb1b36ba))
+* **viewer:** give the Profiling tab a script file of its own ([984673c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/984673c35fdcbcb778ce55ef4ae9a1168a74b5ce))
+* **viewer:** give the QVD editor's page its data in one piece ([a3fb1b6](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/a3fb1b63d4a454e2dd28bbf90dd612e03e20e93f))
+* **viewer:** give the Schema, Metadata and Lineage tabs' tables a script file of their own ([34d70be](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/34d70be65f905c42dcd9a7666b0b6b4d33235398))
+* **viewer:** handle the histogram and frequency buttons in one place ([a5ab360](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/a5ab3607a65300befcfbf21d3eb72eb04a5a12b0))
+* **viewer:** keep eventLoopTurn() exported, for code that serves a page ([43f1e99](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/43f1e9934c26d2ec146ef81c2023361e52d0219c)), refs [#177](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/issues/177)
+* **viewer:** keep the styles the two pages share in one style sheet ([162d8fa](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/162d8faa8896148bb0195e2095d4c63e67f5c9c4))
+* **viewer:** move the pages' styles out of the template strings into style sheets ([123868b](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/123868be3556f320776efa79ddfce5d4da03526c))
+* **viewer:** move the QVD editor's page script out of a template string into a linted file ([57b5b86](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/57b5b8620a14fd519ebeb2022c6a78edaf9d41e0))
+* **viewer:** move the visual-analysis panel's script into a linted file too ([50e1532](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/50e1532cc084acbc318b27990d50cd01357ba41c))
+* **viewer:** write a profiled field's cards in one place for both pages ([393a6b6](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/393a6b623fb1b117f66f0b9ebd9d2caf61d0f4b3))
+* **viewer:** write the dates of a profiled field in one place ([cf11308](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/cf11308f171871ab57edd671188e2fdb062830cc))
+
+
+### Tests
+
+* **editor:** check what a real editor shows, in place of waiting and passing ([29ffc29](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/29ffc297519b3167e7c446137eca307743a679f6))
+* **editor:** let a wait say what a page last showed before Mocha ends the test ([9ee62de](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/9ee62de02c59478ff344ebd87e7520603838bc3b))
+* **editor:** make certain that a page is replaced before its profiling ends ([e3b4c88](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/e3b4c88d811388b2daf915ba0201ba868df62d5e))
+* **export:** read every value back from all 11 formats ([2f289e9](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/2f289e9c86168b9a40ca4c6d6cc50a3fec3f14a1))
+* move what needs VS Code out of four files that otherwise don't ([407755b](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/407755b0ca724e99b651efd4f393002e7b6b8a72))
+* **profiling:** check exact values where any plausible one passed ([1cacc8c](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/1cacc8c6eeb107ed04de87ba55ad549b4d6fa324))
+* **profiling:** step by months from an ordinary day, not only from a 31st ([3aa2c34](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/3aa2c340ad909cec49f4d679d5f641e20edb6152))
+* report which code the tests run, without VS Code and in it ([c125b56](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/c125b5636741f5c538a0bdd2f38eb0ac68336607))
+* run the tests that need no VS Code on their own, in four time zones ([c0b6bec](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/c0b6bec09136ef9ca1259839b02f60e52c2c80d7))
+* **viewer:** check that the pages' styles have no rule twice ([6942d03](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/6942d037a58284cf7d55f9170f8ea212678c2f7f))
+* **viewer:** check what the pages' scripts share ([3173359](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/3173359c7c2b04e1e516d02655057cbec818c9eb))
+
+
+### Build System
+
+* rebuild in watch mode when a webview's own script changes ([29480f0](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/commit/29480f0548cb9039b842a2b144e7b913cac2aa2e))
+
 ## [1.7.0](https://github.com/ptarmiganlabs/ctrl-q-qvd-viewer/compare/v1.6.8...v1.7.0) (2026-12-31)
 
 
