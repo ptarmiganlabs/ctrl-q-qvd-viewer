@@ -7,52 +7,23 @@ on:
       - main
 
 # A job's GITHUB_TOKEN can only read the repository, unless the job asks for more:
-# release-please, publish and sbom do, in their own permissions blocks
+# release-please and publish do, in their own permissions blocks
 permissions:
   contents: read
 
 jobs:
-  # Run tests and linting on all pushes and PRs
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build extension
-        run: npm run compile
-
-      - name: Run linter
-        run: npm run lint
-
-      # Those that need no VS Code, in several time zones. They take seconds, and come before the
-      # tests in VS Code, which run them again in the computer's own zone
-      - name: Run unit tests
-        run: npm run test:unit
-
-      - name: Setup virtual display for VS Code tests
-        run: |
-          /usr/bin/Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
-
-      - name: Run tests
-        run: npm test
-        env:
-          DISPLAY: ':99.0'
+  # Tests, and builds the package and its SBOM. Pull requests run the same checks, on Windows too
+  checks:
+    uses: ./.github/workflows/checks.yaml
+    with:
+      systems: '["ubuntu-latest"]'
 
   # Release Please handles version bumps and changelog
   release-please:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: test
+    needs: checks
+    timeout-minutes: 10
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
       release_tag_name: ${{ steps.release.outputs.tag_name }}
@@ -61,7 +32,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      id-token: write
     steps:
       - name: Run Release Please
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
@@ -80,191 +50,69 @@ jobs:
           echo "version: ${{ steps.release.outputs.version }}"
           echo "upload_url: ${{ steps.release.outputs.upload_url }}"
 
-  # Package and publish the extension
+  # Puts the package and the SBOM that the checks job built, of this same commit, on the GitHub
+  # release, and that same package on the Marketplace. Nothing is built here.
   publish:
     runs-on: ubuntu-latest
-    needs: release-please
+    needs: [checks, release-please]
     if: needs.release-please.outputs.releases_created == 'true'
+    timeout-minutes: 15
     permissions:
       contents: write
       # Lets vsce request a GitHub OIDC token for Marketplace Trusted Publishing
       id-token: write
+    env:
+      VSIX: release/ctrl-q-qvd-viewer-${{ needs.release-please.outputs.release_version }}.vsix
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: 'npm'
+          # What publishes comes from the registry, not from a cache that other runs can write
+          package-manager-cache: false
 
-      - name: Install dependencies
-        run: npm ci
-
-      # vsce 4.1.0 aligned its OIDC token exchange with the Marketplace (vscode-vsce #1337)
+      # For vsce alone, in the version of package-lock.json. This job can publish as Ptarmigan Labs,
+      # so no dependency's install script runs in it
       - name: Install vsce
-        run: npm install -g @vscode/vsce@^4.1.0
+        run: npm ci --ignore-scripts
 
-      - name: Security scan - Check for sensitive files in package
-        run: |
-          echo "🔍 Scanning extension package for sensitive files..."
+      - name: Get the package and the SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
 
-          # Get list of files that will be included in the package
-          FILES=$(vsce ls 2>/dev/null)
+      # Fails here, before anything is published, if the package isn't of the released version
+      - name: Show what is published
+        run: sha256sum "$VSIX" release/manifest.spdx.json
 
-          # Define patterns for sensitive files
-          SENSITIVE_PATTERNS=(
-            "\.env$"
-            "\.env\."
-            "\.envrc$"
-            "\.pem$"
-            "\.key$"
-            "\.p12$"
-            "\.pfx$"
-            "\.cer$"
-            "\.crt$"
-            "\.der$"
-            "id_rsa"
-            "id_dsa"
-            "id_ecdsa"
-            "id_ed25519"
-            "credentials\.json$"
-            "service-account.*\.json$"
-            "gcloud\.json$"
-            "aws-credentials"
-            "\.npmrc$"
-            "\.pypirc$"
-            "\.dockercfg$"
-            "privatekey"
-            "private\.key"
-            "password"
-            "secrets\."
-            "auth\.json$"
-            "\.db$"
-            "\.sqlite$"
-            "\.sqlite3$"
-            "token"
-            "\.bak$"
-            "\.backup$"
-          )
-
-          FOUND_SENSITIVE=0
-          SENSITIVE_FILES=()
-
-          # Check each file against sensitive patterns
-          while IFS= read -r file; do
-            for pattern in "${SENSITIVE_PATTERNS[@]}"; do
-              if echo "$file" | grep -iE "$pattern" > /dev/null; then
-                SENSITIVE_FILES+=("$file")
-                FOUND_SENSITIVE=1
-                break
-              fi
-            done
-          done <<< "$FILES"
-
-          # Report results
-          if [ $FOUND_SENSITIVE -eq 1 ]; then
-            echo "❌ ERROR: Sensitive files detected in extension package!"
-            echo ""
-            echo "The following sensitive files would be included in the published extension:"
-            printf '  - %s\n' "${SENSITIVE_FILES[@]}"
-            echo ""
-            echo "These files may contain:"
-            echo "  • API keys, tokens, or credentials"
-            echo "  • Private certificates or SSH keys"
-            echo "  • Environment configuration"
-            echo "  • Database files with sensitive data"
-            echo ""
-            echo "Action required:"
-            echo "  1. Add these files to .vscodeignore"
-            echo "  2. Verify no sensitive data is committed to the repository"
-            echo "  3. Rotate any exposed credentials"
-            echo ""
-            echo "🚨 Publishing has been blocked to prevent credential exposure!"
-            exit 1
-          else
-            echo "✅ No sensitive files detected in package"
-            echo "📦 Package contains $(echo "$FILES" | wc -l | tr -d ' ') files"
-          fi
-
-      - name: Package extension
-        run: vsce package
-
-      - name: Get VSIX filename
-        id: vsix
-        run: |
-          VSIX_FILE=$(ls *.vsix)
-          echo "filename=$VSIX_FILE" >> $GITHUB_OUTPUT
-          echo "Found VSIX: $VSIX_FILE"
-
-      - name: Upload VSIX to GitHub Release
+      - name: Upload the package and the SBOM to the GitHub release
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
         with:
           allowUpdates: true
           omitBodyDuringUpdate: true
           omitNameDuringUpdate: true
-          artifactContentType: application/vsix
+          artifactErrorsFailBuild: true
           tag: ${{ needs.release-please.outputs.release_tag_name }}
-          artifacts: ${{ steps.vsix.outputs.filename }}
+          artifacts: ${{ env.VSIX }},release/manifest.spdx.json
           token: ${{ github.token }}
 
       # Publish to VS Code Marketplace with Trusted Publishing: vsce exchanges the job's
       # GitHub OIDC token for a short-lived Marketplace token, so no PAT is stored.
-      # Needs a Trusted Publishing policy on the PtarmiganLabs publisher for this repo and ci.yaml.
+      # Needs a Trusted Publishing policy on the PtarmiganLabs publisher for this repo and ci.yaml,
+      # so this job has to stay in this file.
       - name: Publish to VS Code Marketplace
-        run: vsce publish --oidc
+        run: npx --no vsce publish --oidc --packagePath "$VSIX"
 
       # Optional: Publish to Open VSX Registry
       # - name: Publish to Open VSX
       #   uses: HaaLeo/publish-vscode-extension@v1
       #   with:
       #     pat: ${{ secrets.OPEN_VSX_TOKEN }}
-      #     extensionFile: ${{ steps.vsix.outputs.filename }}
+      #     extensionFile: ${{ env.VSIX }}
       #     registryUrl: https://open-vsx.org
-
-  # Generate SBOM for security compliance
-  sbom:
-    runs-on: ubuntu-latest
-    needs: release-please
-    if: needs.release-please.outputs.releases_created == 'true'
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Generate SBOM
-        run: |
-          curl -L -o $RUNNER_TEMP/sbom-tool \
-            https://github.com/microsoft/sbom-tool/releases/download/v2.2.8/sbom-tool-linux-x64
-          chmod +x $RUNNER_TEMP/sbom-tool
-
-          mkdir -p ./build
-          $RUNNER_TEMP/sbom-tool generate \
-            -b ./build \
-            -bc . \
-            -pn ctrl-q-qvd-viewer \
-            -pv ${{ needs.release-please.outputs.release_version }} \
-            -ps "Ptarmigan Labs" \
-            -nsb https://sbom.ptarmiganlabs.com \
-            -V verbose
-
-      - name: Upload SBOM to Release
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1.21.0
-        with:
-          allowUpdates: true
-          omitBodyDuringUpdate: true
-          omitNameDuringUpdate: true
-          tag: ${{ needs.release-please.outputs.release_tag_name }}
-          artifacts: './build/**/*.spdx.json'
-          token: ${{ github.token }}

@@ -27,7 +27,7 @@ release is between 12 and 15 months old.
 | Types of the Node.js the minimum runs extensions on | `@types/node`, as `~x.y.0`, and the Dependabot rule that holds it below x.y+1 | the script |
 | The version the README names | Requirements in `README.md` | the script |
 | The VS Code the tests run in, besides stable | `.vscode-test.mjs` reads `engines.vscode` | itself |
-| The CI cache of that VS Code | `pr-validation.yaml` reads `engines.vscode` | itself |
+| The CI cache of that VS Code | `checks.yaml` reads `engines.vscode` | itself |
 | Anything else that names a version | `git grep` | by hand |
 
 ## The quarterly move

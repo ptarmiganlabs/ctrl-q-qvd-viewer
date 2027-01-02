@@ -32,32 +32,27 @@ If the workflow file is renamed, or the `publish` job is moved into a GitHub env
 
 ### Option 1: Automated Publishing via GitHub Actions (Recommended)
 
-The `publish` job in `.github/workflows/ci.yaml` runs whenever Release Please creates a release. It installs vsce 4.1.0 or later and runs `vsce publish --oidc`; the job's `id-token: write` permission lets vsce request the GitHub OIDC token.
+The `publish` job in `.github/workflows/ci.yaml` runs whenever Release Please creates a release. It runs the repository's own vsce as `vsce publish --oidc --packagePath <file>`, with the `.vsix` file that is also attached to the GitHub release; the job's `id-token: write` permission lets vsce request the GitHub OIDC token.
 
 **How it works:**
 
 - Release Please creates a release PR when you push conventional commits
 - When you merge the PR, it creates a GitHub release
-- The CI workflow automatically packages and publishes the extension
+- The CI workflow publishes the package it built and checked from the merge commit, on the GitHub release and the Marketplace
 - Version number is automatically bumped based on commit messages
 
 ### Option 2: Manual Publishing
 
 If you need to publish without CI:
 
-1. Install vsce globally:
+1. Package the extension with the repository's own vsce, which `npm install` has installed, and check the package:
 
    ```bash
-   npm install -g @vscode/vsce
+   npx vsce package
+   node scripts/check-package.mjs ctrl-q-qvd-viewer-X.Y.Z.vsix
    ```
 
-2. Package the extension:
-
-   ```bash
-   vsce package
-   ```
-
-3. On the [publisher management page](https://marketplace.visualstudio.com/manage), open the extension's menu and upload the `.vsix` file as an update.
+2. On the [publisher management page](https://marketplace.visualstudio.com/manage), open the extension's menu and upload the `.vsix` file as an update.
 
 Publishing from the command line (`vsce login ptarmiganlabs`, then `vsce publish`) needs a Personal Access Token created for **All accessible organizations** with the **Marketplace → Manage** scope. Azure DevOps is retiring that kind of token (a "global" PAT); see the [VS Code Publishing Guide](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) for the current status.
 
@@ -133,7 +128,7 @@ Follow [VS Code Publishing Guidelines](https://code.visualstudio.com/api/referen
 1. Package the extension:
 
    ```bash
-   vsce package
+   npx vsce package
    ```
 
 2. Install locally:
@@ -149,7 +144,7 @@ Follow [VS Code Publishing Guidelines](https://code.visualstudio.com/api/referen
 For testing in production marketplace:
 
 ```bash
-vsce publish --pre-release
+npx vsce publish --pre-release
 ```
 
 This creates a pre-release version that users can opt into.

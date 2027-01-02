@@ -2,7 +2,7 @@
 
 ## Overview
 
-The CI/CD workflows include automated security scanning to prevent accidentally publishing sensitive files to the VS Code Marketplace. This scan runs before the extension is packaged and published.
+The CI/CD workflows include automated security scanning to prevent accidentally publishing sensitive files to the VS Code Marketplace. The scan, `scripts/check-package.mjs`, reads the packaged `.vsix` file itself, before it is published.
 
 ## What Files Are Checked
 
@@ -64,52 +64,33 @@ The security scan checks for the following types of sensitive files:
 - `*.bak` - Backup files
 - `*.backup` - Backup files
 
+The names are compared in upper and lower case alike, in every folder of the package. The scan also
+fails if the package lacks the extension's own files, and warns if it is larger than 50 MB.
+
 ## Workflow Integration
 
-The security scan is integrated into two workflows:
+The scan is a step of the `package` job in `checks.yaml`, which both workflows call:
 
-### 1. PR Validation Workflow (`pr-validation.yaml`)
-
-- Runs on every pull request
-- Scans the package before PR approval
-- Blocks PRs if sensitive files are detected
-
-### 2. CI/CD Workflow (`ci.yaml`)
-
-- Runs before publishing to the marketplace
-- Final safety check before release
-- Prevents publishing if sensitive files are detected
+- **PR Validation** (`pr-validation.yaml`): on every pull request
+- **CI/CD** (`ci.yaml`): on every push to `main`. A release publishes the very file that was scanned, and only if the scan passed
 
 ## What Happens When Sensitive Files Are Detected
 
 If the scan detects any sensitive files, it will:
 
 1. **Stop the workflow** - Exit with error code 1
-2. **Display detailed information**:
-   - List all detected sensitive files
-   - Explain what types of data these files might contain
-   - Provide remediation steps
+2. **List the files** it found
 
 Example output:
 
 ```
-❌ ERROR: Sensitive files detected in extension package!
+ctrl-q-qvd-viewer-1.7.0.vsix: 29 files, 1.2 MB
 
-The following sensitive files would be included in the published extension:
-  - .env
-  - private.key
-  - credentials.json
+These files in the package look like they hold secrets:
+  - extension/dist/server.pem
 
-These files may contain:
-  • API keys, tokens, or credentials
-  • Private certificates or SSH keys
-  • Environment configuration
-  • Database files with sensitive data
-
-Action required:
-  1. Add these files to .vscodeignore
-  2. Verify no sensitive data is committed to the repository
-  3. Rotate any exposed credentials
+Leave them out with .vscodeignore. If one holds a real secret, check that it was never
+committed, and replace the secret. See docs/SECURITY_SCANNING.md.
 ```
 
 ## How to Fix Issues
@@ -160,18 +141,18 @@ You can test the security scan locally before pushing:
 
 ```bash
 # List files that will be included in the package
-npx @vscode/vsce ls
+npx vsce ls
 
 # Package the extension and check
-npx @vscode/vsce package
+npx vsce package
+node scripts/check-package.mjs ctrl-q-qvd-viewer-X.Y.Z.vsix
 ```
+
+The script uses `unzip`, which macOS and most Linux systems have.
 
 ## Customizing the Scan
 
-If you need to add more patterns or exclude certain files from the scan, edit the `SENSITIVE_PATTERNS` array in:
-
-- `.github/workflows/ci.yaml`
-- `.github/workflows/pr-validation.yaml`
+If you need to add more patterns or exclude certain files from the scan, edit the `SENSITIVE_PATTERNS` array in `scripts/check-package.mjs`, and add an example to `test/checkPackage.test.js`.
 
 ## Best Practices
 
@@ -180,7 +161,7 @@ If you need to add more patterns or exclude certain files from the scan, edit th
 3. **Use `.vscodeignore`** to exclude from extension package
 4. **Use secrets management** for credentials (GitHub Secrets, environment variables)
 5. **Rotate credentials** if they've been exposed
-6. **Review package contents** regularly using `vsce ls`
+6. **Review package contents** regularly using `npx vsce ls`
 
 ## Related Documentation
 

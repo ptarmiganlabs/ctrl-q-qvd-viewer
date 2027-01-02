@@ -14,58 +14,49 @@ The project uses GitHub Actions for:
 
 ## Workflows
 
-### 1. Main CI/CD Workflow (`.github/workflows/ci.yaml`)
+### 1. Checks (`.github/workflows/checks.yaml`)
+
+What every pull request and every push to `main` goes through. It doesn't start by itself: the two
+workflows below call it, and say which systems to test on.
+
+**Jobs:**
+
+1. **test**: Builds the extension, runs ESLint, the unit tests and the tests in VS Code
+2. **package**: Builds what a release publishes
+   - Packages the extension (`.vsix` file) with the repository's own vsce
+   - Checks the package with `scripts/check-package.mjs`: no file that looks like a secret, the extension's own files in it, and a warning above 50 MB. See [SECURITY_SCANNING.md](SECURITY_SCANNING.md)
+   - Generates an SPDX SBOM
+   - Keeps both for 30 days as the run's artifacts, `vsix` and `sbom`. The `vsix` of a pull request can be installed to try the change out
+
+### 2. Main CI/CD Workflow (`.github/workflows/ci.yaml`)
 
 Triggers on:
 
 - Push to `main` branch
-- Pull requests to `main`
-- Manual workflow dispatch
+- Manual workflow dispatch, which runs the checks only
 
 **Jobs:**
 
-1. **test**: Runs on all pushes and PRs
+1. **checks**: The checks above, on Linux
 
-   - Installs dependencies
-   - Runs ESLint
-   - Executes test suite
-
-2. **release-please**: Runs only on main branch pushes after tests pass
+2. **release-please**: Runs on pushes to `main`, after the checks pass
 
    - Creates/updates release PR
    - Bumps version based on conventional commits
    - Updates CHANGELOG.md
    - Creates GitHub release when PR is merged
 
-3. **publish**: Runs when a release is created
-
-   - Packages the extension (.vsix file)
-   - Uploads to GitHub release
-   - Publishes to VS Code Marketplace with Trusted Publishing (no stored token)
+3. **publish**: Runs when a release is created. It builds nothing: it takes the package and the SBOM that the checks job built from the same commit
+   - Uploads both to the GitHub release
+   - Publishes that same `.vsix` file to VS Code Marketplace with Trusted Publishing (no stored token)
    - Optionally publishes to Open VSX
 
-4. **sbom**: Generates software bill of materials
-   - Creates SPDX SBOM for security compliance
-   - Uploads to GitHub release
+### 3. PR Validation Workflow (`.github/workflows/pr-validation.yaml`)
 
-### 2. PR Validation Workflow (`.github/workflows/pr-validation.yaml`)
+Triggers on pull request events, and runs the checks above on Linux and Windows. A new push to the
+pull request stops the run of the one before.
 
-Triggers on pull request events.
-
-**Jobs:**
-
-1. **validate**: Full validation of PR
-
-   - Linting
-   - Tests
-   - Build verification
-   - Breaking change detection
-
-2. **size-check**: Monitors extension size
-   - Warns if package exceeds 50MB
-   - Prevents marketplace upload issues
-
-### 3. VS Code Minimum Workflow (`.github/workflows/vscode-minimum.yaml`)
+### 4. VS Code Minimum Workflow (`.github/workflows/vscode-minimum.yaml`)
 
 Runs on the first day of each quarter, and by hand. It compares the minimum VS Code version,
 `engines.vscode`, with the support window, the newest VS Code release that is at least 12 months
@@ -154,19 +145,14 @@ See [PUBLISHING.md](./PUBLISHING.md) for detailed instructions:
    - Merge the PR
 
 5. **Automated publishing**:
+   - The merge commit is tested, and its package (.vsix) and SBOM are built
    - GitHub release is created with tag
-   - Extension is packaged (.vsix)
-   - Published to VS Code Marketplace
-   - SBOM is generated and attached
+   - The package and the SBOM are attached to the release
+   - The same package is published to VS Code Marketplace
 
-### Manual Release Trigger
-
-You can manually trigger a release:
-
-1. Go to Actions tab
-2. Select "CI/CD" workflow
-3. Click "Run workflow"
-4. Select branch and run
+If the `publish` job fails, run it again with "Re-run failed jobs" on the run's page. It takes the
+same package again, for the 30 days the run keeps it. Don't re-run all jobs: Release Please finds the
+release already made, and the `publish` job is skipped.
 
 ## Monitoring CI/CD
 
@@ -243,11 +229,10 @@ Add these to your README.md:
 
 ### SBOM Generation
 
-**SBOM job fails:**
+**The "Generate SBOM" step fails:**
 
-- Check network connectivity
-- Verify sbom-tool download URL
-- Review dependency installation
+- Check that the version and the checksum of sbom-tool in `checks.yaml` belong together: the release page of [sbom-tool](https://github.com/microsoft/sbom-tool/releases) shows the checksum of `sbom-tool-linux-x64`
+- Dependabot doesn't update sbom-tool, so a new version is set by hand
 
 ## Security Best Practices
 
@@ -275,9 +260,10 @@ Edit `.github/workflows/ci.yaml`:
 ```yaml
 my-custom-job:
   runs-on: ubuntu-latest
-  needs: test # Run after tests pass
+  needs: checks # Run after the checks pass
   steps:
-    - uses: actions/checkout@v4
+    # Actions are pinned to a commit, with the version in a comment. A tag is refused
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - name: My custom step
       run: echo "Custom logic here"
 ```

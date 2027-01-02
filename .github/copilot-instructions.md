@@ -194,18 +194,15 @@ This creates a `.vsix` file that can be installed in VS Code. `npm run compile` 
 
 The repository uses GitHub Actions for CI/CD:
 
-- **PR Validation** (`pr-validation.yaml`): Runs on pull requests
-  - Linting
-  - Tests
-  - Package build check
-  - Size check
-  - Breaking change detection
-
-- **CI Pipeline** (`ci.yaml`): Runs on push to main
+- **Checks** (`checks.yaml`): Called by the two below
   - Linting and tests
+  - The package (`.vsix`), its check for secrets and size, and its SBOM
+
+- **PR Validation** (`pr-validation.yaml`): Runs the checks on pull requests, on Linux and Windows
+
+- **CI Pipeline** (`ci.yaml`): Runs the checks on push to main
   - Release Please for version management
-  - Publishing to VS Code Marketplace
-  - SBOM generation
+  - Publishing the checked package to the GitHub release and VS Code Marketplace
 
 All PRs must pass validation before merging.
 

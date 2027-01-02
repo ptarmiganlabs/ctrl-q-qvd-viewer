@@ -1,0 +1,158 @@
+name: Checks
+
+# What a pull request and a push to main both go through: pr-validation.yaml and ci.yaml call it.
+# It also builds the package and its SBOM. On the push that makes a release, those same files are
+# what ci.yaml puts on the GitHub release and the Marketplace, so every pull request tries out
+# all of a release but its last steps.
+on:
+  workflow_call:
+    inputs:
+      systems:
+        description: The runners to test on, as a JSON array
+        type: string
+        required: true
+
+# The jobs write nothing to GitHub, so their GITHUB_TOKEN can only read the repository
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      # A failure on one system doesn't cancel the other's run
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build extension
+        run: npm run compile
+
+      - name: Run linter
+        run: npm run lint
+
+      # Those that need no VS Code, in several time zones. They take seconds, and come before the
+      # tests in VS Code, which run them again in the computer's own zone
+      - name: Run unit tests
+        run: npm run test:unit
+
+      # The tests run in two VS Code builds of about 150 MB each, the minimum version and
+      # the latest stable, which they would otherwise download on every run. Each is kept
+      # under its own version, so a new stable release is downloaded once, and old ones
+      # aren't carried along with it.
+      - name: Find the VS Code versions the tests run in
+        id: vscode-versions
+        shell: bash
+        run: |
+          minimum=$(node -p "require('./package.json').engines.vscode.replace(/^\^/, '')")
+          # The update service the tests ask, too. If it doesn't answer, they download
+          # stable as before
+          stable=$(node -e "fetch('https://update.code.visualstudio.com/api/releases/stable', { signal: AbortSignal.timeout(15000) }).then((r) => r.json()).then((versions) => console.log(versions[0]))" || true)
+          echo "minimum=$minimum" >> "$GITHUB_OUTPUT"
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
+
+      - name: Cache the minimum VS Code version
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vscode-test/vscode-*-${{ steps.vscode-versions.outputs.minimum }}
+          key: vscode-${{ runner.os }}-${{ steps.vscode-versions.outputs.minimum }}
+
+      - name: Cache the latest stable VS Code
+        if: steps.vscode-versions.outputs.stable != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .vscode-test/vscode-*-${{ steps.vscode-versions.outputs.stable }}
+          key: vscode-${{ runner.os }}-${{ steps.vscode-versions.outputs.stable }}
+
+      - name: Setup virtual display for VS Code tests
+        if: runner.os == 'Linux'
+        run: |
+          /usr/bin/Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &
+
+      - name: Run tests
+        run: npm test
+        env:
+          DISPLAY: ':99.0'
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The repository's own vsce, the version in package-lock.json. It runs the production build
+      - name: Package extension
+        run: npx --no vsce package
+
+      - name: Check the package for secrets, missing files and size
+        run: node scripts/check-package.mjs ./*.vsix
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vsix
+          path: '*.vsix'
+          if-no-files-found: error
+          # As long as a failed release can be run again
+          retention-days: 30
+          # A second run of this job replaces what the first one kept
+          overwrite: true
+
+      # Dependabot doesn't see this version. A new one needs the checksum of sbom-tool-linux-x64,
+      # which its release page on GitHub shows
+      - name: Generate SBOM
+        env:
+          SBOM_TOOL_VERSION: v4.1.5
+          SBOM_TOOL_SHA256: bf5d4f99bc98c119d549d08fc02ae92598a7a42772f17317c01031a92632e05b
+        run: |
+          tool="$RUNNER_TEMP/sbom-tool"
+          curl --fail --silent --show-error --location --retry 3 --output "$tool" \
+            "https://github.com/microsoft/sbom-tool/releases/download/$SBOM_TOOL_VERSION/sbom-tool-linux-x64"
+          echo "$SBOM_TOOL_SHA256  $tool" | sha256sum --check
+          chmod +x "$tool"
+
+          mkdir "$RUNNER_TEMP/sbom"
+          "$tool" generate \
+            -b "$RUNNER_TEMP/sbom" \
+            -bc . \
+            -pn ctrl-q-qvd-viewer \
+            -pv "$(node -p "require('./package.json').version")" \
+            -ps "Ptarmigan Labs" \
+            -nsb https://sbom.ptarmiganlabs.com \
+            -V Information
+
+      - name: Keep the SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: ${{ runner.temp }}/sbom/_manifest/spdx_2.2/manifest.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
