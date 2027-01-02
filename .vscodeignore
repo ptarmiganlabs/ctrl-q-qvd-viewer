@@ -11,6 +11,7 @@ scripts/**
 test/**
 test-data/**
 test-output/**
+coverage/**
 
 # Documentation
 docs/**

@@ -7,6 +7,7 @@ export default [
       "node_modules/**",
       "out/**",
       "dist/**",
+      "coverage/**",
       ".vscode-test/**",
       ".claude/**",
       // A frozen copy of the old profiler, the reference for profiling's results: never edited, so not linted

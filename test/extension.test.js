@@ -145,7 +145,7 @@ suite("Integration Test Suite", () => {
   }
 
   test("A QVD opens with its fields and its first page of rows drawn", async function () {
-    this.timeout(2 * PATIENCE_MS);
+    this.timeout(3 * PATIENCE_MS);
     const page = await editor.open(stockholm);
     await editor.until(page, ({ shows }) => shows.rowCount > 0 && shows.counter, "The rows");
 
@@ -160,7 +160,7 @@ suite("Integration Test Suite", () => {
   });
 
   test("A QVD with no rows opens with its fields, and says that it has none", async function () {
-    this.timeout(2 * PATIENCE_MS);
+    this.timeout(3 * PATIENCE_MS);
     const page = await editor.open(path.join(testData, "misc", "empty_qvd.qvd"));
     await editor.until(page, ({ shows }) => shows.counter && shows.placeholder, "That there are no rows");
 
@@ -173,7 +173,7 @@ suite("Integration Test Suite", () => {
   });
 
   test("A damaged QVD opens with a page that says so, and no grid", async function () {
-    this.timeout(2 * PATIENCE_MS);
+    this.timeout(3 * PATIENCE_MS);
     const page = await editor.open(path.join(testData, "misc", "damaged.qvd"));
     await editor.until(page, ({ shows }) => shows.failure, "Why it can't be shown");
 
@@ -190,7 +190,7 @@ suite("Integration Test Suite", () => {
   });
 
   test("QVDs opened one after another each show their own fields and rows", async function () {
-    this.timeout(4 * PATIENCE_MS);
+    this.timeout(7 * PATIENCE_MS);
     for (const name of ["colors", "sets", "themes"]) {
       // The CSV each was made from
       const csv = fs.readFileSync(path.join(testData, "lego", `${name}.csv`), "utf8");

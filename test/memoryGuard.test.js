@@ -11,7 +11,6 @@ let openPager;
 let QvdReader;
 let DataExporter;
 let QvdDataFrame;
-let profileReadFailure;
 let exportRun;
 let arraySource;
 
@@ -64,7 +63,6 @@ suite("Memory Guard Test Suite", () => {
     ({ failedRead, readLanes, default: QvdReader } = await import("../src/qvdReader.mjs"));
     ({ default: DataExporter } = await import("../src/exporters/index.mjs"));
     ({ QvdDataFrame } = await import("qvdjs"));
-    ({ profileReadFailure } = await import("../src/webview/messageHandler.mjs"));
     ({ openPager } = await import("../src/qvdPager.mjs"));
     exportRun = await import("../src/exportRun.mjs");
     ({ arraySource } = await import("../src/exportSource.mjs"));
@@ -410,12 +408,6 @@ suite("Memory Guard Test Suite", () => {
       `Exporting ${(300000).toLocaleString()} rows to SQLite needs about 6.5 GiB of memory, and about 380 MiB ` +
         "is left in what VS Code gives its extensions."
     );
-  });
-
-  test("Profile says what didn't fit, and offers no rows", () => {
-    const refusal = { rows: 1975108, totalRows: 1975108, fitRows: 800000, forCaller: false };
-    assert.ok(profileReadFailure({ error: "x", refusal }).startsWith("Failed to read QVD: Reading all"));
-    assert.ok(!profileReadFailure({ error: "x", refusal }).includes("would fit"));
   });
 
   test("A refused read of every row says how many rows would fit", () => {

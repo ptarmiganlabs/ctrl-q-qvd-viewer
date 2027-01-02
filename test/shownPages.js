@@ -12,7 +12,8 @@ const assert = require("assert");
 const vscode = require("vscode");
 
 // How long a test waits for something to show. What it waits for ends the wait, so only a
-// failure takes it all.
+// failure takes it all. A test's own limit must be longer than its waits together, or Mocha
+// ends it before the wait says what the page last showed.
 const PATIENCE_MS = 30_000;
 // The message the added script posts, which the extension doesn't know and takes no notice of
 const SHOWS = "testShows";

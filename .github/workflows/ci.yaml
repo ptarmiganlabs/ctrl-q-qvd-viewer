@@ -34,6 +34,11 @@ jobs:
       - name: Run linter
         run: npm run lint
 
+      # Those that need no VS Code, in several time zones. They take seconds, and come before the
+      # tests in VS Code, which run them again in the computer's own zone
+      - name: Run unit tests
+        run: npm run test:unit
+
       - name: Setup virtual display for VS Code tests
         run: |
           /usr/bin/Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &

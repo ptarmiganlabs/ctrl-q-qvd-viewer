@@ -1,252 +1,184 @@
 # Testing Guide for Ctrl-Q QVD Viewer
 
-This document explains the testing strategy and how to run tests for the Ctrl-Q QVD Viewer extension.
+How the extension is tested, how to run the tests, and how to write one that can fail.
 
-## Test Structure
+## The Two Runs
 
-The extension has two types of tests:
+Every test is in a `test/*.test.js` file, written for Mocha with its `suite()` and `test()`. There are two ways to run them:
 
-### 1. Unit Tests
+| | `npm run test:unit` | `npm test` |
+| --- | --- | --- |
+| Runs | The files that need no VS Code | Every file |
+| In | Mocha, in four time zones at once | Two versions of VS Code: the oldest the extension supports, and the latest stable |
+| Takes | About 15 seconds | About 4 minutes |
+| Needs | `npm ci` and `npm run compile` | `npm ci` and `npm run compile` |
+| Use it | While you work | Before a pull request |
 
-Located in `test/extension.test.js` under "Extension Test Suite"
+Nothing lists which files need VS Code. [`test/runUnit.mjs`](../test/runUnit.mjs) asks esbuild what each test file imports, and a file needs VS Code if it, or anything it imports, imports VS Code's API. So a new test file is run without VS Code as soon as it can be, and in VS Code always. The run says which files it leaves to `npm test`.
 
-These tests verify:
+The tests of dates, of profiling and of exports must stay in the unit run, as they most need the time zones. If one of them comes to import VS Code's API, the run fails and says which file does it. Put a test that needs VS Code in another file, as [`test/pageRequests.test.js`](../test/pageRequests.test.js) does.
 
-- **QVD Reader functionality**: Tests the core QVD file reading logic
-- **Metadata extraction**: Ensures QVD metadata is correctly parsed
-- **Field information**: Validates field name extraction
-- **Extension activation**: Verifies the extension loads properly
-- **Command registration**: Checks that all commands are registered
+### Time Zones
 
-### 2. Integration Tests
+A date that is read in the computer's zone where it should be read in UTC, or the other way around, looks right on a computer in UTC, as those of the CI are. The unit tests therefore run in:
 
-Located in `test/extension.test.js` under "Integration Test Suite"
+- **UTC**
+- **America/New_York**: behind UTC, with daylight saving time
+- **Asia/Kolkata**: ahead of UTC, by 5 hours and a half
+- **Pacific/Kiritimati**: 14 hours ahead, so that its date is another than UTC's for most of a day
 
-These tests verify:
-
-- **Opening normal QVD files**: Tests the full flow of opening and displaying a QVD file
-- **Handling empty QVD files**: Ensures graceful handling of edge cases
-- **Handling damaged/corrupted files**: Verifies error handling doesn't crash the extension
-- **Logger functionality**: Tests the centralized logging system
-- **Multiple file formats**: Opens various QVD files to ensure compatibility
+Before its tests start, each run checks that Node is in the zone it was given. The zones are in [`test/unitZone.js`](../test/unitZone.js).
 
 ## Running Tests
 
-### Run All Tests
+### Unit Tests
 
 ```bash
+npm run test:unit
+```
+
+They test `src/` as it is, so there is no need to build again after a change. Only a page's scripts and styles are read from the build, in `dist/`.
+
+Name files to run those alone, and a zone to run one zone. What the script doesn't know goes to Mocha:
+
+```bash
+npm run test:unit -- --zone UTC test/statistics.test.js --grep mode
+```
+
+### All Tests, in VS Code
+
+```bash
+npm run compile
 npm test
 ```
 
-This will:
+`npm test` runs the linter first, and then the tests in the two versions of VS Code, one after the other. It downloads the versions to `.vscode-test/` the first time. The editor runs the extension as it was last built, in `dist/`, so build it again after a change in `src/`.
 
-1. Run ESLint to check for code quality issues
-2. Compile the test files
-3. Launch the Extension Development Host
-4. Execute all tests
+To run some of the tests in one version, without the linter:
 
-### Run Tests from VS Code
+```bash
+npx vscode-test --label stable --run test/extension.test.js --grep damaged
+```
 
-1. Open the Command Palette (`Cmd+Shift+P` on macOS)
-2. Select "Tasks: Run Test Task"
-3. Choose `npm: test`
+The labels are `minimum` and `stable`, from [`.vscode-test.mjs`](../.vscode-test.mjs).
 
-Alternatively, use the "Extension Tests" launch configuration:
+### Coverage
 
-1. Go to the Run and Debug view (`Cmd+Shift+D`)
-2. Select "Extension Tests" from the dropdown
-3. Click the green play button
+```bash
+npm run test:coverage
+npm run test:coverage:vscode
+```
 
-## Viewing Test Output
+The first reports which lines of `src/` the unit tests run, in UTC, and writes the report to `coverage/unit/index.html`. It leaves out files that no unit test loads, so a file missing from it isn't untested: most of `src/webview/` and the editor itself are tested in VS Code.
 
-### Terminal Output
+The second does the same for every test, in the stable VS Code, and writes to `coverage/vscode/index.html`. Its report also counts the tests and the packages in the build, so read the rows for `src`, not the total. Run `npm run compile` first.
 
-Test results are shown in the terminal where you ran `npm test`.
+There is no lowest coverage to reach. A line that runs isn't a line that is checked: use the reports to find code that no test reaches.
 
-### Extension Logs
+## What the Tests Cover
 
-The extension now includes a centralized logging system that captures runtime information:
+| Area | Files in `test/` |
+| --- | --- |
+| Reading QVDs, memory and the queue of reads | `qvdReader`, `readQueue`, `memoryGuard`, `views`, `pagesFirst` |
+| Profiling and dates | `profiler`, `profileIdentity`, `statistics`, `dataQuality`, `stringAnalysis`, `stringFormats`, `sortedNumbers`, `histogram`, `dateRules`, `temporalAnalysis`, `temporalCadence` |
+| Exports | `exporters`, `exportSource`, `parquetExport`, `zonedTimestamps`, `exportRead` |
+| Files that change, and older versions of a file | `fileWatch`, `fileState`, `refresh`, `versionCopies`, `shownVersion` |
+| Pages, and what they ask the extension for | `pages`, `pageRequests`, `pageEscaping`, `dataGrid`, `charts`, `clientFiles`, `readFailure`, `editorJobs`, `notices`, `help`, `aboutPanel` |
+| QVDs opened in a real editor | `extension` |
+| The extension's manifest and the test setup | `manifest`, `testRunnerConfig` |
 
-1. Open the Output panel in VS Code (`Cmd+Shift+U`)
-2. Select "Ctrl-Q QVD Viewer" from the dropdown
-3. View all extension logs, including:
-   - File opening operations
-   - Error messages
-   - Webview interactions
-   - Debug information
+`profileIdentity` compares profiling's results with those of the old profiler, a frozen copy in `test/legacyProfiler/`. Don't edit that copy.
 
-### Extension Development Host
+### What a Real Editor Shows
 
-When tests run, a new VS Code window (Extension Development Host) opens. You can:
+The tests in `extension.test.js` open QVDs in VS Code and check what is drawn: the fields, the rows, the counter below the grid, and the page for a file that can't be read. [`test/shownPages.js`](../test/shownPages.js) makes that possible. It adds a script to each page the extension sets, which reports what the page shows each time it changes.
 
-- Open its Developer Tools (Help > Toggle Developer Tools)
-- View console logs
-- Inspect network requests
-- Debug webview issues
+Most other tests of the pages use the stand-ins for VS Code's objects in [`test/fakes.js`](../test/fakes.js), which are much faster.
 
 ## Test Data
 
-Test files are located in the `test-data/` directory:
+In `test-data/`:
 
-- **stockholm_temp/**: Normal QVD file for standard tests
-- **misc/**: Edge cases (empty files, damaged files)
-- **lego/**: Various QVD files with different structures
+- **lego/**: related tables from a few rows to 580,000, with the CSV files they were made from
+- **stockholm_temp/**: 98,543 rows of daily temperatures, as QVD, CSV and Parquet
+- **misc/**: a QVD with no rows, and a damaged one
+- **chicago_taxi_rides/**: three months of taxi rides, as QVD and Parquet
+- **fake_data/large_qvd/**: scripts that make CSV files of 20 and 30 million rows, for a large QVD
 
-## What Gets Tested
+Most tests of values make their own rows, or write a small QVD with qvdjs to a temporary folder.
 
-### ✅ Currently Tested
+## Writing a Test
 
-- QVD file reading and parsing
-- Metadata extraction
-- Extension activation
-- Command registration
-- Custom editor opening
-- Error handling for damaged files
-- Multiple file format support
-- Logger functionality
+### Make It Able to Fail
 
-### ⚠️ Not Yet Tested (Future Improvements)
+A test is worth having only if it fails when the code is wrong. So before you keep one, break the code it covers, see it fail, and put the code back.
 
-- Export functionality (CSV, Excel, Parquet, etc.)
-- Profiling features
-- Webview UI interactions
-- Pagination and "Load More" functionality
-- Settings changes
-- Copy to clipboard
+- **Check the value, not that there is one.** `assert.ok(result.skewness)` passes for any number but 0. Work out the right answer by hand, and compare with that.
+- **Don't pass after a wait.** Wait for what should happen, and fail if it doesn't come.
+- **Don't skip when something is missing.** A test that returns early when a file isn't there passes forever once the file is renamed. `this.skip()` is for what a computer can't do, such as making a symlink on Windows without the right to.
 
-## Writing New Tests
-
-### Unit Test Example
+### A Unit Test
 
 ```javascript
-test("New Unit Test", async () => {
-  const { columns } = await new QvdReader().readHeader(filePath);
-  // readRows() is in test/readRows.js
-  const { data } = await readRows(filePath, { maxRows: 10 });
+const assert = require("assert");
 
-  assert.deepStrictEqual(Object.keys(data[0]), columns);
+suite("Statistical Analysis Test Suite", () => {
+  let calculateStatistics;
+
+  suiteSetup(async () => {
+    ({ calculateStatistics } = await import("../src/qvdStatistics.mjs"));
+  });
+
+  test("The median of an even number of values is the mean of the middle two", () => {
+    const rows = [1, 2, 5, 9].map((amount) => ({ amount }));
+
+    assert.strictEqual(calculateStatistics(rows, "amount").descriptive.median, 3.5);
+  });
 });
 ```
 
-### Integration Test Example
+The tests are CommonJS and the source is ES modules, so a test imports the source in `suiteSetup()`.
+
+Keep these in mind:
+
+- Several files run at the same time, and so do the four zones. Write to a folder of the test's own, from `fs.mkdtempSync()`, and delete it afterwards.
+- A date a test makes should say which zone it is in: `new Date(Date.UTC(2024, 0, 15))`, not `new Date(2024, 0, 15)`.
+- Text with numbers in it follows the computer's language. Make what is expected with `toLocaleString()`, too, or allow for any separator.
+
+### A Test in a Real Editor
 
 ```javascript
-test("Integration - New Test", async function () {
-  this.timeout(10000); // Increase timeout for async operations
+const path = require("path");
+const assert = require("assert");
+const { PATIENCE_MS, watchPages } = require("./shownPages");
 
-  const uri = vscode.Uri.file(testFilePath);
-  await vscode.commands.executeCommand(
-    "vscode.openWith",
-    uri,
-    "ctrl-q-qvd-viewer.qvdEditor"
-  );
+suite("Integration Test Suite", () => {
+  let editor;
 
-  await new Promise((resolve) => setTimeout(resolve, 2000));
+  setup(() => {
+    editor = watchPages();
+  });
 
-  // Verify expected behavior
-  assert.ok(true);
+  teardown(() => editor.stop());
 
-  // Cleanup
-  await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  test("A damaged QVD opens with a page that says so", async function () {
+    // Longer than its waits together, so that a wait that fails says what the page last showed
+    this.timeout(3 * PATIENCE_MS);
+    const page = await editor.open(path.join(__dirname, "..", "test-data", "misc", "damaged.qvd"));
+    await editor.until(page, ({ shows }) => shows.failure, "Why it can't be shown");
+
+    assert.strictEqual(page.shows.failure.kind, "damaged");
+  });
 });
 ```
 
-## Debugging Tests
+## Debugging
 
-### Enable Verbose Logging
+- **One test**: use `--grep`, as above. The unit run refuses `.only`, so that one left in a unit test by mistake fails the CI.
+- **Breakpoints in a unit test**: open a JavaScript Debug Terminal in VS Code and run `npx mocha --ui tdd --timeout 0 test/statistics.test.js`. Without `--timeout 0`, a test paused for 2 seconds fails.
+- **The extension's log**: each run in VS Code prints it. In the editor itself it is in the Output panel, under **Ctrl-Q QVD Viewer**.
+- **Tests of changed files that are late on a Mac**: check first whether `fseventsd` is busy, in Activity Monitor. macOS tells of changed files through it.
 
-The extension logs are automatically captured. To see more detail:
+## In CI
 
-1. Check the "Ctrl-Q QVD Viewer" output channel
-2. Look for `[INFO]`, `[WARN]`, and `[ERROR]` messages
-3. Review stack traces for errors
-
-### Debug Individual Tests
-
-1. Set breakpoints in your test code or extension code
-2. Use the "Extension Tests" launch configuration
-3. VS Code will pause at breakpoints during test execution
-
-### Common Issues
-
-**Tests timeout**: Increase the timeout in your test:
-
-```javascript
-test("My Test", async function () {
-  this.timeout(15000); // 15 seconds
-  // ...
-});
-```
-
-**File not found**: Ensure test data files exist:
-
-```javascript
-if (!fs.existsSync(testFilePath)) {
-  this.skip(); // Skip test if file doesn't exist
-  return;
-}
-```
-
-**Extension not activated**: Wait for activation:
-
-```javascript
-const ext = vscode.extensions.getExtension("ptarmiganlabs.ctrl-q-qvd-viewer");
-if (ext && !ext.isActive) {
-  await ext.activate();
-}
-await new Promise((resolve) => setTimeout(resolve, 500));
-```
-
-## CI/CD Integration
-
-Tests run automatically on:
-
-- Every push to the repository
-- Pull requests
-- Before publishing to the marketplace
-
-See `.github/workflows/` for CI/CD configuration.
-
-## Best Practices
-
-1. **Always clean up**: Close editors, dispose resources
-2. **Use appropriate timeouts**: Integration tests need more time than unit tests
-3. **Test edge cases**: Empty files, large files, malformed data
-4. **Check logs**: Verify no unexpected errors in the output channel
-5. **Keep tests independent**: Each test should work standalone
-6. **Skip when appropriate**: Use `this.skip()` for missing test data
-
-## Troubleshooting
-
-### Tests pass but extension fails in practice
-
-This is the scenario that prompted these improvements! Now you can:
-
-1. Check the "Ctrl-Q QVD Viewer" output channel for runtime logs
-2. Add more integration tests that simulate user interactions
-3. Test with your specific QVD files by adding them to `test-data/`
-
-### Extension Development Host doesn't close
-
-Sometimes the test window stays open. Close it manually or restart VS Code.
-
-## Future Testing Improvements
-
-Planned enhancements:
-
-- Export functionality tests
-- Profiling feature tests
-- UI interaction tests using webview message protocol
-- Performance tests for large files
-- Accessibility tests
-
-## Questions?
-
-If you encounter issues or have suggestions for improving tests, please:
-
-1. Check the output logs first
-2. Review this documentation
-3. Open an issue on GitHub with:
-   - Test output
-   - Extension logs (from output channel)
-   - Steps to reproduce
+Pull requests, on Linux and Windows, and each push to `main`, on Linux, run the linter, the unit tests and then `npm test`. Coverage isn't run in CI.

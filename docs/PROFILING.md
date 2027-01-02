@@ -242,7 +242,7 @@ The shortest, longest and average length, and the most common one, in characters
 
 The longest starts and endings that different values share, from 2 to 10 characters, with the rows that have them:
 
-- **What is listed**: one that at least two different values and 1 row in 50 have. It is at most half as long as most of its values, and a whole value is never one.
+- **What is listed**: one that at least two different values and 1 row in 50 have. At least half of its values are at least twice as long as it is, and a whole value is never one.
 - **One root, not its first letters**: a shorter one is listed next to a longer one only where its rows are split. In a field of `SE-STH-1001`, `SE-GBG-1002` and `SE-MMA-1003`, `SE-` is listed, and then `SE-ST`, `SE-GB` and `SE-MM`.
 - **What nearly all share**: the longest that 9 rows in 10 share is always listed.
 
@@ -310,8 +310,9 @@ Every profiled field includes a comprehensive data quality assessment with actio
     - *Recommendation*: Consider using as primary key or unique identifier
   - **Medium Cardinality (5-80%)**: Good for filtering and grouping
     - *Recommendation*: Balanced selectivity for analysis operations
-  - **Low Cardinality (<5%)**: Dimension candidate
+  - **Low Cardinality (<5%, or 3 unique values or fewer)**: Dimension candidate
     - *Recommendation*: Suitable for filtering, grouping, and categorical analysis
+  - A field of 3 unique values or fewer is always low, whatever its ratio: yes and no in a file of two rows are still a category
 
 **Example:**
 - Cardinality Ratio: 87.3% (17,460 unique values out of 20,000 rows)
@@ -719,7 +720,7 @@ The quality score (0-100) is calculated based on multiple factors:
 - **Use for**: Filtering, joins, moderate grouping
 - **Ideal for**: Most analytical operations
 
-**Low Cardinality (<5% unique)**
+**Low Cardinality (<5% unique, or 3 unique values or fewer whatever the share)**
 - Few distinct values with high repetition
 - Examples: status codes, categories, yes/no flags
 - **Use for**: Dimensions, filters, grouping

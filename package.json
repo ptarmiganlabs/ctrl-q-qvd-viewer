@@ -183,6 +183,9 @@
     "package": "node esbuild.js --production",
     "pretest": "npm run lint",
     "test": "vscode-test",
+    "test:unit": "node test/runUnit.mjs",
+    "test:coverage": "c8 --include \"src/**\" --reporter text --reporter html --reports-dir coverage/unit node test/runUnit.mjs --zone UTC",
+    "test:coverage:vscode": "vscode-test --label stable --coverage --coverage-output coverage/vscode --coverage-reporter text --coverage-reporter html",
     "lint": "eslint ."
   },
   "devDependencies": {
@@ -193,10 +196,12 @@
     "@vscode/test-cli": "^0.0.16",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
+    "c8": "^11.0.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "hyparquet": "^1.35.3",
+    "mocha": "^12.0.3",
     "parquet-wasm": "^0.9.0"
   },
   "dependencies": {

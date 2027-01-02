@@ -2,14 +2,13 @@ const assert = require("assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { recordingWebview } = require("./fakes");
 const { askBudget, readRows } = require("./readRows");
+const { fixture } = require("./viewRows");
 
 // The ESM modules, imported in suiteSetup
 let QvdDataFrame;
 let QvdDual;
 let openPager;
-let createPageServer;
 let scanColumn;
 let chunkRowsFor;
 let searchRows;
@@ -21,40 +20,6 @@ let guard;
 const root = path.join(__dirname, "..");
 const inventoryParts = path.join(root, "test-data", "lego", "inventory_parts.qvd");
 
-/**
- * The fixture: names with å, ä and ö and numbers in them, amounts that are
- * numbers, text and null, days that are duals, a field whose name is a number,
- * and one with a dot in it, as Qlik's QUALIFY names a field
- * @returns {{columns: Array<string>, rows: Array<Array<*>>}} Its fields and rows
- */
-function fixture(dual) {
-  const columns = ["Name", "Amount", "Day", "2023", "Orders.Region"];
-  const names = ["Örjan", "Åsa", "Zed", "Ärla", "Item 10", "Item 9", null, "åsa", "Bo", "Item 9"];
-  const amounts = [10, -2.5, "n/a", 0, null, 1000, 7, -2.5, "N/A", 3];
-  // Their serials and their text, which sorts otherwise: 13 Jan before 2 Feb
-  const days = [
-    [42412, "2/2/2016"],
-    [42382, "13/1/2016"],
-    null,
-    [42383, "14/1/2016"],
-    [42412, "2/2/2016"],
-    [42382, "13/1/2016"],
-    [42400, "31/1/2016"],
-    [42383, "14/1/2016"],
-    [42382, "13/1/2016"],
-    null,
-  ];
-  const regions = ["North", "south", "North", "East", "West", "south", "North", null, "east", "West"];
-  const rows = names.map((name, i) => [
-    name,
-    amounts[i],
-    days[i] ? dual(days[i][0], days[i][1]) : null,
-    i % 3,
-    regions[i],
-  ]);
-  return { columns, rows };
-}
-
 suite("Whole-File Search and Sort Test Suite", () => {
   let dir;
   let file;
@@ -63,7 +28,6 @@ suite("Whole-File Search and Sort Test Suite", () => {
     this.timeout(60000);
     ({ QvdDataFrame, QvdDual } = await import("qvdjs"));
     ({ openPager } = await import("../src/qvdPager.mjs"));
-    ({ createPageServer } = await import("../src/webview/pageServer.mjs"));
     ({ scanColumn, chunkRowsFor } = await import("../src/columnScan.mjs"));
     ({ searchRows } = await import("../src/viewSearch.mjs"));
     ({ sortRows, mergeSort, MAX_SORTED_TEXTS } = await import("../src/viewSort.mjs"));
@@ -345,33 +309,6 @@ suite("Whole-File Search and Sort Test Suite", () => {
       release();
       await pager.close();
     }
-  });
-
-  test("The page server sorts and searches as the grid asks, and says how far it has got", async () => {
-    const messages = [];
-    const pages = createPageServer({ filePath: file, webview: recordingWebview(messages), locale: "sv" });
-    try {
-      await pages.servePage({ requestId: 1, offset: 0, limit: 5, search: "item", sort: { fieldIndex: 0 } });
-      await pages.servePage({ requestId: 2, offset: 0, limit: 5, sort: { fieldIndex: 9 } });
-    } finally {
-      await pages.close();
-    }
-    const rows = messages.find((message) => message.command === "pageRows");
-    assert.strictEqual(rows.requestId, 1);
-    assert.strictEqual(rows.totalRows, 3);
-    assert.strictEqual(rows.fileRows, 10);
-    assert.deepStrictEqual(
-      rows.rows.map((row) => row[0]),
-      ["Item 9", "Item 9", "Item 10"]
-    );
-    const progress = messages.filter((message) => message.command === "pageProgress" && message.requestId === 1);
-    assert.ok(progress.some((message) => /^Searching Name \(field 1 of 5\)…$/.test(message.text)));
-    assert.ok(progress.some((message) => /^Sorting by Name/.test(message.text)));
-    assert.ok(progress.every((message) => message.fraction >= 0 && message.fraction <= 1));
-    // A field the file doesn't have
-    const refused = messages.find((message) => message.requestId === 2);
-    assert.strictEqual(refused.command, "pageFailed");
-    assert.strictEqual(refused.failure.kind, "option");
   });
 
   test("A sort of too many different texts is refused with why, and the merge sort is stable", async () => {
