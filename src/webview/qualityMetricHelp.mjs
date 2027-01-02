@@ -3,7 +3,32 @@
  * Each metric has explanatory text and a Wikipedia link for further reading
  */
 
+import { QUALITY_LIMITS, QUALITY_SCORES } from "../qvdDataQuality.mjs";
 import { html } from "./templates/escaping.mjs";
+
+/**
+ * What the quality score says and how it comes about, with the limits it is worked out from
+ * @returns {string} The help on the score
+ */
+function qualityScoreHelp() {
+  const { notNull, withValue, evenness } = QUALITY_LIMITS;
+  const { good, fair } = QUALITY_SCORES;
+  return [
+    "How complete and how evenly spread the field's values are, from 0 to 100. Use it to find the fields to look at first.",
+    [
+      "Three things lower it, and the worst one decides:",
+      "• Nulls",
+      "• Empty text, which counts less than nulls",
+      `• A few values that make up nearly all rows: an Evenness Score below ${evenness.good}%. The field is then Fair at best. The same value in every row is fine.`,
+    ].join("\n"),
+    [
+      `• Good (${good}-100): at least ${notNull.good}% of the rows are not null, and at least ${withValue.good}% have a value, neither null nor empty.`,
+      `• Fair (${fair}-${good - 1}): at least ${notNull.fair}% are not null, and at least ${withValue.fair}% have a value.`,
+      `• Poor (0-${fair - 1}): fewer than that.`,
+    ].join("\n"),
+    "A low score can be fine: a field meant to be mostly empty, such as an end date or a comment, gets one too.",
+  ].join("\n\n");
+}
 
 export const metricHelpContent = {
   nonNullPercentage: {
@@ -63,7 +88,7 @@ export const metricHelpContent = {
     link: "https://en.wikipedia.org/wiki/Data_profiling",
   },
   dataQualityAssessment: {
-    text: "The Data Quality Assessment provides an overall score (0-100) calculated from multiple metrics:\n\n• Completeness: Percentage of non-null, non-empty values\n• Cardinality: Distribution of unique values (too few or too many can indicate issues)\n• Uniqueness: Ratio of unique values to total values\n• Distribution Quality: Evenness of value distribution (Shannon entropy)\n\nScore Interpretation:\n• 0-60 (Poor): Significant data quality issues detected - review warnings\n• 61-80 (Fair): Some quality concerns - check issues list\n• 81-100 (Good): High quality data with minimal issues\n\nThe Issues and Warnings sections provide specific actionable insights for improving data quality.",
+    text: qualityScoreHelp(),
     link: "https://en.wikipedia.org/wiki/Data_quality",
   },
 
