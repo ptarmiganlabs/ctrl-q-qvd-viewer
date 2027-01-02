@@ -8,8 +8,8 @@ import { CELLS_PER_YIELD, nextTurn } from "../memoryGuard.mjs";
  * @property {boolean} hasBlank - Some value is blank text
  * @property {boolean} hasNumber - Some value is a number
  * @property {boolean} allIntegers - Every number is a safe integer
- * @property {boolean} hasFarthestInteger - Some number is 2^53 - 1 or its negative, the
- *   safe integers farthest from 0, which Avro's long doesn't take
+ * @property {boolean} fitsAvroLong - Every safe integer is one that avsc writes as a long
+ *   exactly: from -2^52 to 2^53 - 2
  * @property {boolean} hasString - Some value is text, counting blank text unless it is null
  * @property {boolean} hasBoolean - Some value is a boolean
  * @property {boolean} hasDate - Some value is a Date
@@ -19,6 +19,12 @@ import { CELLS_PER_YIELD, nextTurn } from "../memoryGuard.mjs";
  * @property {boolean} hasObject - Some value is an object other than a Date
  * @property {boolean} blanksAreNull - The column's blank text is a missing value
  */
+
+// The whole numbers avsc writes as a long exactly. It doesn't take 2^53 - 1 or its negative,
+// and a number below -2^52 it writes as a positive one: it works out 2 * |n| - 1, an odd
+// number past 2^53, which a double rounds to an even one (avsc 5.7.9, #306)
+const AVRO_LONG_MIN = -(2 ** 52);
+const AVRO_LONG_MAX = Number.MAX_SAFE_INTEGER - 1;
 
 /**
  * Whether a typed exporter writes a column as text: one with text in it, or with
@@ -41,7 +47,7 @@ export function emptyColumnType() {
     hasBlank: false,
     hasNumber: false,
     allIntegers: true,
-    hasFarthestInteger: false,
+    fitsAvroLong: true,
     hasString: false,
     hasBoolean: false,
     hasDate: false,
@@ -70,8 +76,8 @@ export function takeColumnValue(typeInfo, value) {
     // Beyond 2^53 an integer may already be rounded, and beyond 2^63 it overflows 64 bits
     if (!Number.isSafeInteger(value)) {
       typeInfo.allIntegers = false;
-    } else if (value === Number.MAX_SAFE_INTEGER || value === Number.MIN_SAFE_INTEGER) {
-      typeInfo.hasFarthestInteger = true;
+    } else if (value < AVRO_LONG_MIN || value > AVRO_LONG_MAX) {
+      typeInfo.fitsAvroLong = false;
     }
   } else if (typeof value === "string") {
     typeInfo.hasString = true;

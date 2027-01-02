@@ -34,6 +34,7 @@ let QvdDual;
 let dateToQlikSerial;
 let qlikSerialToDate;
 let CalendarDate;
+let columnTypes;
 let outputDir;
 
 /**
@@ -389,6 +390,7 @@ suite("Exporter Test Suite", () => {
     excelExporter = await import("../src/exporters/excelExporter.mjs");
     jsonExporter = await import("../src/exporters/jsonExporter.mjs");
     parquetExporter = await import("../src/exporters/parquetExporter.mjs");
+    columnTypes = await import("../src/exporters/columnTypes.mjs");
     postgresExporter = await import("../src/exporters/postgresExporter.mjs");
     qlikInlineExporter = await import("../src/exporters/qlikInlineExporter.mjs");
     sqliteExporter = await import("../src/exporters/sqliteExporter.mjs");
@@ -3229,8 +3231,12 @@ suite("Exporter Test Suite", () => {
         WithNull: [5, null, farthest],
         WithDecimal: [farthest, 0.5, 6],
         WithText: [farthest, "text", 7],
-        // Stays whole numbers
-        Within: [farthest - 1, -(2 ** 52), 8],
+        // Negative numbers avsc's long writes as positive ones
+        Negative: [-(2 ** 52) - 1, 8, 9],
+        MostNegative: [10, -(farthest - 1), 11],
+        // The farthest that stay whole numbers
+        Within: [farthest - 1, -(2 ** 52), 12],
+        Lowest: [-(2 ** 52), 13, 14],
       };
       const names = Object.keys(columns);
       const rows = [0, 1, 2].map((r) => names.map((name) => columns[name][r]));
@@ -3245,12 +3251,39 @@ suite("Exporter Test Suite", () => {
         WithNull: ["null", "double"],
         WithDecimal: "double",
         WithText: "string",
+        Negative: "double",
+        MostNegative: "double",
         Within: "long",
+        Lowest: "long",
       });
       assert.deepStrictEqual(
         records.map((record) => names.map((name) => record[name])),
         rows.map((row) => row.map((value, c) => (names[c] === "WithText" ? String(value) : value)))
       );
+    });
+
+    test("A field stays whole numbers in Avro only for those that avsc writes exactly (#306)", () => {
+      const long = avro.Type.forSchema("long");
+      // Decoded here, as avsc's own reader could share a fault with its writer: seven bits
+      // a byte, the lowest first, the sign in the last bit
+      const decoded = (bytes) => {
+        const bits = bytes.reduceRight((all, byte) => (all << 7n) | BigInt(byte & 0x7f), 0n);
+        return (bits >> 1n) ^ -(bits & 1n);
+      };
+      const { emptyColumnType, takeColumnValue } = columnTypes;
+      const fits = (value) => {
+        const type = emptyColumnType();
+        takeColumnValue(type, value);
+        return type.fitsAvroLong;
+      };
+      const most = Number.MAX_SAFE_INTEGER - 1;
+      for (const value of [0, -1, 2 ** 31, -(2 ** 31) - 1, 2 ** 52 + 1, most - 1, most, -(2 ** 52) + 1, -(2 ** 52)]) {
+        assert.ok(fits(value), String(value));
+        assert.strictEqual(decoded(long.toBuffer(value)), BigInt(value));
+      }
+      for (const value of [-(2 ** 52) - 1, -(2 ** 52) - 2, -most, most + 1, -most - 1]) {
+        assert.ok(!fits(value), String(value));
+      }
     });
 
     test("An XML name keeps text that looks encoded apart from an encoded character", () => {
