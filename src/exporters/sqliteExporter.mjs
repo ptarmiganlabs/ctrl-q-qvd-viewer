@@ -64,6 +64,32 @@ function sqlIdentifier(name) {
 }
 
 /**
+ * SQLite names for the columns (#306). SQLite takes two names that differ only in the
+ * case of A to Z, such as id and ID, for the same one, where Qlik takes them for two. The
+ * first column of such a name keeps it, and a later one gets _2, _3 and so on after it,
+ * as Avro's names do, never a name that another column has in any case.
+ * @param {Array<string>} columns - The columns' names
+ * @returns {Array<string>} Each column's SQLite name, in the same order
+ */
+export function sqliteColumnNames(columns) {
+  // As SQLite compares names: Å and å are two
+  const compared = (name) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  const taken = new Set(columns.map(compared));
+  const held = new Set();
+  return columns.map((column) => {
+    let name = column;
+    if (held.has(compared(name))) {
+      for (let n = 2; taken.has(compared(name)); n++) {
+        name = `${column}_${n}`;
+      }
+      taken.add(compared(name));
+    }
+    held.add(compared(name));
+    return name;
+  });
+}
+
+/**
  * Export data to SQLite database format
  * @param {Array<Object>|import("../exportSource.mjs").ExportSource} data - Row objects, or a source of them
  * @param {string} filePath - Destination file path
@@ -117,7 +143,8 @@ export async function exportToSQLite(data, filePath, options = {}) {
     // their instants in UTC, with a Z. As text, only UTC keeps them in time order across
     // a change of offset. Numbers are INTEGER or REAL, booleans INTEGER, 0 or 1, and a
     // column with nothing but missing values TEXT
-    const columns = columnNames.map((key) => {
+    const sqliteNames = sqliteColumnNames(columnNames);
+    const columns = columnNames.map((key, c) => {
       const typeInfo = columnTypes[key];
       const text = isTextColumn(typeInfo);
       let sqlType = "TEXT";
@@ -128,7 +155,7 @@ export async function exportToSQLite(data, filePath, options = {}) {
           sqlType = "INTEGER";
         }
       }
-      return { key, typeInfo, text, sqlType };
+      return { key, name: sqliteNames[c], typeInfo, text, sqlType };
     });
 
     // A cell's value, as its column takes it
@@ -162,11 +189,11 @@ export async function exportToSQLite(data, filePath, options = {}) {
         const db = new DatabaseSync(tempPath);
         try {
           // Create table
-          db.exec(`CREATE TABLE data (${columns.map(({ key, sqlType }) => `${sqlIdentifier(key)} ${sqlType}`).join(", ")})`);
+          db.exec(`CREATE TABLE data (${columns.map(({ name, sqlType }) => `${sqlIdentifier(name)} ${sqlType}`).join(", ")})`);
 
           // Prepare insert statement
           const placeholders = columnNames.map(() => "?").join(", ");
-          const insertSQL = `INSERT INTO data (${columnNames.map(sqlIdentifier).join(", ")}) VALUES (${placeholders})`;
+          const insertSQL = `INSERT INTO data (${sqliteNames.map(sqlIdentifier).join(", ")}) VALUES (${placeholders})`;
 
           // Insert all rows in one transaction, through one prepared statement: each insert
           // on its own would be a transaction of its own, and compile the statement again

@@ -12,16 +12,13 @@ export const CHUNK_ROWS = 2500;
 export const CHUNK_CELLS = CHUNK_ROWS * 20;
 
 /**
- * Heap an XML export builds, a chunk of rows at a time, for the memory guard.
- * With every row in one chunk it needed 92 bytes per cell, and in its own chunks
- * up to 10.5 per character of a chunk's text: xml-js makes about eight bytes of
- * short-lived strings per character as it builds a chunk, and three runs needed
- * 6.3 to 10.5. Only its largest chunk is priced. Measured by the smallest heap
- * that let 200,000 rows of chicago_taxi_rides_2016_03.qvd export in one chunk,
- * against reading them alone (a million in one chunk make a string longer than
- * V8's longest), and 50,000 rows of four unique 400-character values for the
- * cost per character. All of a million rows, in its own chunks, needed nothing
- * measurable beyond reading them. See DataExporter.memoryCost() for the margins.
+ * Heap an XML export builds, a chunk of rows at a time, for the memory guard. Only its
+ * largest chunk is priced. The numbers are from when xml-js wrote the records, which needed
+ * 92 bytes per cell and up to 10.5 per character of a chunk's text, with the margins of
+ * DataExporter.memoryCost(). Writing them here needs no more, so the numbers are kept, on
+ * the safe side: by the smallest heap, the rows included, that let 50,000 rows of 20 fields be
+ * written in one chunk, 64 MB where xml-js needed 112 MB, and the same 319 MB for 25,000
+ * rows of four 400-character values.
  */
 export const memoryCost = {
   bytesPerCell: 140,
@@ -30,11 +27,10 @@ export const memoryCost = {
   chunkCells: CHUNK_CELLS,
 };
 
-// How the head and every chunk are written
+// How xml-js writes the head
 const XML_OPTIONS = { compact: true, spaces: 2, ignoreComment: false };
 
-// The data element, around the records
-const DATA_OPEN = "<data>";
+// The end of the data element, after the records
 const DATA_CLOSE = "\n</data>";
 
 // XML 1.0's NameStartChar, less the colon, which namespaces give a meaning
@@ -147,14 +143,38 @@ function xmlText(text) {
 }
 
 /**
- * A row as xml-js's compact form of its record element
+ * A value's text as an element holds it, so that a parser reads back the same text. Text
+ * that looks escaped already, such as &amp;, is escaped like any other, and a carriage
+ * return is a reference, as a parser reads a plain one as a line feed (#306)
+ * @param {string} text - The text
+ * @returns {string} The text between an element's tags
+ */
+function escapedText(text) {
+  if (!/[&<>\r]/.test(text)) {
+    return text;
+  }
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/\r/g, "&#xD;");
+}
+
+/**
+ * A row as its record element, laid out as xml-js lays one out within the data element
+ *
+ * Not written by xml-js: as keys of its compact form, _text, _comment, _cdata, _doctype,
+ * _declaration, _instruction and _attributes mean something else than an element of that
+ * name, and hasOwnProperty fails, so fields of those names were lost (#306). Its other form
+ * writes them, but needs twice the memory.
  * @param {Object} row - Row object
  * @param {Array<{key: string, element: string}>} elements - Each column and its element's
  *   name, in the order to write them: the columns', then keys a row has beyond them
- * @returns {Object} One element per field: its text, or nil="true" for a null
+ * @returns {string} The record, one element per field: its text, or nil="true" for a null
  */
-function toRecord(row, elements) {
-  const record = {};
+function recordText(row, elements) {
+  // Joined at once, as adding a field at a time to one text took nearly four times the memory
+  const fields = [];
   for (const { key, element } of elements) {
     // A key of the row's own: a column named as an Object.prototype member, such as
     // constructor, that a row lacks isn't that member
@@ -163,14 +183,13 @@ function toRecord(row, elements) {
     }
     const value = row[key];
     if (value === null || value === undefined) {
-      record[element] = { _attributes: { nil: "true" } };
-    } else if (typeof value === "object" && value instanceof Date) {
-      record[element] = { _text: value.toISOString() };
+      fields.push(`\n    <${element} nil="true"/>`);
     } else {
-      record[element] = { _text: xmlText(String(value)) };
+      const text = value instanceof Date ? value.toISOString() : xmlText(String(value));
+      fields.push(`\n    <${element}>${escapedText(text)}</${element}>`);
     }
   }
-  return record;
+  return fields.length === 0 ? "\n  <record/>" : `\n  <record>${fields.join("")}\n  </record>`;
 }
 
 /**
@@ -203,8 +222,8 @@ function elementsOf(rows, columnElements, uneven, elementName) {
 /**
  * Export data to XML format
  *
- * The file is what xml-js writes for the declaration, a comment and a data element
- * of one record per row, written a chunk of rows at a time.
+ * The file is the declaration and a comment, which xml-js writes, and a data element of
+ * one record per row, written a chunk of rows at a time.
  * @param {Array<Object>|import("../exportSource.mjs").ExportSource} data - Row objects, or a source of them
  * @param {string} filePath - Destination file path
  * @param {object} [options]
@@ -245,11 +264,8 @@ export async function exportToXML(data, filePath, { chunkRows: rowsOption } = {}
     await writeFileAtomically(filePath, async (file) => {
       await file.writeFile(head.slice(0, -DATA_CLOSE.length));
       await writeChunks(file, source, chunkRows, (rows) => {
-        // The chunk's records inside a data element of their own, at the depth the
-        // file has them, without that element's tags
         const elements = elementsOf(rows, columnElements, uneven, elementName);
-        const xml = xmljs.js2xml({ data: { record: rows.map((row) => toRecord(row, elements)) } }, XML_OPTIONS);
-        return xml.slice(DATA_OPEN.length, -DATA_CLOSE.length);
+        return rows.map((row) => recordText(row, elements)).join("");
       });
       await file.writeFile(DATA_CLOSE);
     });

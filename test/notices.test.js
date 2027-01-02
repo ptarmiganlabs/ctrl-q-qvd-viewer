@@ -176,11 +176,19 @@ suite("Notices Test Suite", () => {
     told.forEach((text) => assert.ok(!text.includes("]("), text));
   });
 
-  test("Field names that SQLite refuses are told as plain text", async () => {
-    // Two names that differ in case only are one to SQLite, whose message quotes the second
-    const { send } = await editorWithLinks({ fields: [LINK, LINK.toUpperCase()] });
-    saveTo = path.join(dir, "sales.sqlite");
-    await send({ command: "exportData", format: "sqlite" });
+  test("A field's name in an export's failure is told as plain text", async () => {
+    // As SQLite says it of a name that a table has already, which no export gives it now
+    const { default: exporter } = await import("../src/exporters/index.mjs");
+    const { exportData } = exporter;
+    const { send, field } = await editorWithLinks({ fields: [LINK] });
+    try {
+      exporter.exportData = async () => {
+        throw new Error(`SQLite export failed: duplicate column name: ${field}`);
+      };
+      await send({ command: "exportData", format: "sqlite" });
+    } finally {
+      exporter.exportData = exportData;
+    }
     const failure = told.find((text) => text.startsWith("Export failed: "));
     assert.ok(failure && asRead(failure).toUpperCase().includes(LINK.toUpperCase()), JSON.stringify(told));
     assert.deepStrictEqual(linksIn(failure), []);

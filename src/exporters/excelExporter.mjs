@@ -169,7 +169,7 @@ export async function exportToExcel(data, filePath, { chunkRows: rowsOption, she
       for (const key of columnNames) {
         const { hasDate, earliestTime, calendarDates, hasMilliseconds, blanksAreNull } = columnTypes[key];
         const textDates = hasDate && earliestTime < EXCEL_FIRST_DATE;
-        const column = { header: inlineText(key), key: key, width: 15 };
+        const column = { header: inlineText(key), width: 15 };
         if (hasDate && !textDates) {
           const numFmt = calendarDates ? "yyyy-mm-dd" : hasMilliseconds ? "yyyy-mm-dd hh:mm:ss.000" : "yyyy-mm-dd hh:mm:ss";
           column.style = { numFmt };
@@ -178,20 +178,18 @@ export async function exportToExcel(data, filePath, { chunkRows: rowsOption, she
         cellColumns.push({ key, blanksAreNull, textDates, calendarDates });
       }
 
-      // A row's cells, so that the caller's row stays as it was
-      const cellsOf = (row) => {
-        const cells = {};
-        for (const { key, blanksAreNull, textDates, calendarDates } of cellColumns) {
+      // A row's cells, in the columns' order, so that the caller's row stays as it was.
+      // By place and not by key: ExcelJS loses a column whose key is __proto__ (#306)
+      const cellsOf = (row) =>
+        cellColumns.map(({ key, blanksAreNull, textDates, calendarDates }) => {
           let value = row[key];
           if (blanksAreNull && isBlank(value)) {
             value = null;
           } else if (textDates && value instanceof Date) {
             value = naiveDateText(value, calendarDates);
           }
-          cells[key] = typeof value === "string" ? inlineText(value) : value;
-        }
-        return cells;
-      };
+          return typeof value === "string" ? inlineText(value) : value;
+        });
 
       // Each sheet's rows, below its header row. If the zip's stream can't be waited on,
       // the sheet's XML may pile up outside the heap: the log says so, once

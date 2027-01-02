@@ -9,6 +9,9 @@ const Papa = require("papaparse");
 const { DatabaseSync } = require("node:sqlite");
 const zlib = require("node:zlib");
 const yaml = require("js-yaml");
+// ExcelJS's own parser, which treats line ends and references as XML 1.0 says, where
+// xml-js's keeps a plain carriage return
+const { SaxesParser } = require("saxes");
 const xmljs = require("xml-js");
 const { buildOptions } = require("../esbuild.js");
 const { parquetAnnotations, parquetFooter, readParquet } = require("./parquetFile.js");
@@ -34,6 +37,7 @@ let QvdDual;
 let dateToQlikSerial;
 let qlikSerialToDate;
 let CalendarDate;
+let columnTypes;
 let outputDir;
 
 /**
@@ -389,6 +393,7 @@ suite("Exporter Test Suite", () => {
     excelExporter = await import("../src/exporters/excelExporter.mjs");
     jsonExporter = await import("../src/exporters/jsonExporter.mjs");
     parquetExporter = await import("../src/exporters/parquetExporter.mjs");
+    columnTypes = await import("../src/exporters/columnTypes.mjs");
     postgresExporter = await import("../src/exporters/postgresExporter.mjs");
     qlikInlineExporter = await import("../src/exporters/qlikInlineExporter.mjs");
     sqliteExporter = await import("../src/exporters/sqliteExporter.mjs");
@@ -2145,6 +2150,19 @@ suite("Exporter Test Suite", () => {
       ["rows", makeRows(3)],
       ["awkward", makeAwkwardRows()],
       ["edges", makeTextEdgeRows(9)],
+      // Values to escape, missing ones, and rows of none. None holds &amp; or a carriage
+      // return, which xml-js writes so that they read back as something else (#306)
+      [
+        "escapes",
+        [
+          { a: "a & b", b: "<b>", c: "]]>", d: "\"quoted\" 'too'", e: "" },
+          { a: "&lt;", b: "& &gt;", c: "&#13;\n\t", d: "  padded ", e: undefined },
+          { a: null, b: -0, c: 1e21, d: false, e: { an: "object" } },
+          {},
+          { e: "a lone \ud800 and \u{1f600}", _parent: "p", _name: "n", _type: "t", _elements: "e" },
+        ],
+      ],
+      ["empty", [{}]],
     ]) {
       const text = await exportText(xmlExporter.exportToXML, rows, `whole-${name}.xml`);
       const generated = /Generated: (\S+)/.exec(text)[1];
@@ -2983,19 +3001,20 @@ suite("Exporter Test Suite", () => {
      * The field names a file holds, in its order
      * @param {string} format - The format
      * @param {string} file - The file
+     * @param {number} [count] - How many fields it has
      * @returns {Promise<Array<string>>} The names
      */
-    async function namesIn(format, file) {
+    async function namesIn(format, file, count = AWKWARD_NAMES.length) {
       const text = () => fs.readFileSync(file, "utf8");
       switch (format) {
         case "csv":
           return Papa.parse(text()).data[0];
         case "json":
-          return [...text().matchAll(/^ {6}("(?:[^"\\]|\\.)*"):/gm)].map((m) => JSON.parse(m[1])).slice(0, AWKWARD_NAMES.length);
+          return [...text().matchAll(/^ {6}("(?:[^"\\]|\\.)*"):/gm)].map((m) => JSON.parse(m[1])).slice(0, count);
         case "yaml":
           return [...text().matchAll(/^[- ] ('[^']*'|"[^"]*"|[^:\n]+):/gm)]
             .map((m) => yaml.load(m[1]))
-            .slice(0, AWKWARD_NAMES.length)
+            .slice(0, count)
             .map(String);
         case "xlsx": {
           const workbook = new ExcelJS.Workbook();
@@ -3028,14 +3047,15 @@ suite("Exporter Test Suite", () => {
      * script hold only text, so a number is its digits there
      * @param {string} format - The format
      * @param {string} file - The file
+     * @param {Array<string>} [names] - Its fields
      * @returns {Promise<Array<Array<*>>>} The rows
      */
-    async function rowsIn(format, file) {
+    async function rowsIn(format, file, names = AWKWARD_NAMES) {
       const text = () => fs.readFileSync(file, "utf8");
-      const ofAwkward = (row) => AWKWARD_NAMES.map((name) => row[name]);
+      const valuesOf = (row) => names.map((name) => row[name]);
       const ofDatabase = (db, table) => {
         try {
-          return db.prepare(`SELECT * FROM ${table}`).all().map(ofAwkward);
+          return db.prepare(`SELECT * FROM ${table}`).all().map(valuesOf);
         } finally {
           db.close();
         }
@@ -3044,14 +3064,14 @@ suite("Exporter Test Suite", () => {
         case "csv":
           return Papa.parse(text()).data.slice(1);
         case "json":
-          return JSON.parse(text()).data.map(ofAwkward);
+          return JSON.parse(text()).data.map(valuesOf);
         case "yaml":
-          return yaml.load(text()).map(ofAwkward);
+          return yaml.load(text()).map(valuesOf);
         case "xml": {
           // Blank text is kept, which xml-js otherwise drops
           const { record } = xmljs.xml2js(text(), { compact: true, captureSpacesBetweenElements: true }).data;
           return record.map((row) =>
-            AWKWARD_NAMES.map((name) => {
+            names.map((name) => {
               const element = row[xmlExporter.xmlElementName(name)];
               return element._attributes?.nil === "true" ? null : element._text ?? "";
             })
@@ -3060,9 +3080,15 @@ suite("Exporter Test Suite", () => {
         case "xlsx":
           return (await readExcel(file))[0].rows.slice(1).map((cells) => cells.map(([value]) => value));
         case "parquet":
-          return (await readParquet(file)).rows.map(ofAwkward);
-        case "arrow":
-          return readArrow(file).rows.map((row) => ofAwkward(row).map((v) => (typeof v === "bigint" ? Number(v) : v)));
+          return (await readParquet(file)).rows.map(valuesOf);
+        case "arrow": {
+          // By place: a row as Arrow's toJSON() gives it has no field named __proto__
+          const table = arrow.tableFromIPC(fs.readFileSync(file));
+          const vectors = names.map((_, c) => table.getChildAt(c));
+          return Array.from({ length: table.numRows }, (_, r) =>
+            vectors.map((vector) => (typeof vector.get(r) === "bigint" ? Number(vector.get(r)) : vector.get(r)))
+          );
+        }
         case "avro": {
           const { fileSchema, records } = await decodeAvro(fs.readFileSync(file));
           return records.map((record) => fileSchema.fields.map(({ name }) => record[name]));
@@ -3163,11 +3189,202 @@ suite("Exporter Test Suite", () => {
       assert.ok(!text.includes("\u0007"));
     });
 
+    test("A field named __proto__ is a field like any other in every format (#306)", async () => {
+      // In the middle, before an integer-like name, and first
+      const cases = {
+        text: { names: ["Id", "__proto__", "2019"], rows: [[1, "one", 7], [2, null, 8], [3, "it's", 9]] },
+        numbers: { names: ["__proto__", "Id"], rows: [[10, "a"], [20.5, "b"], [30, "c"]] },
+      };
+      for (const [name, { names, rows }] of Object.entries(cases)) {
+        const qvd = path.join(outputDir, `proto-${name}.qvd`);
+        await new QvdDataFrame(rows, names).toQvd(qvd, { allowedDir: outputDir });
+        const asText = (ofNull) => rows.map((row) => row.map((value) => (value === null ? ofNull : String(value))));
+        const expected = { csv: asText(""), qvs: asText(""), xml: asText(null) };
+        for (const format of ["csv", "json", "yaml", "xml", "xlsx", "parquet", "arrow", "avro", "sqlite", "sql", "qvs"]) {
+          const file = await exportQvd(qvd, format);
+          let readAs = names;
+          if (format === "xml" || format === "avro") {
+            // Neither xml-js nor avsc can give back a field of this name: they are given
+            // the file with another in its place, as long as it
+            const bytes = fs.readFileSync(file, "latin1");
+            assert.ok(bytes.includes("__proto__"), `${name}, ${format}`);
+            fs.writeFileSync(file, bytes.replaceAll("__proto__", "__prote__"), "latin1");
+            readAs = names.map((field) => field.replace("__proto__", "__prote__"));
+          } else {
+            assert.deepStrictEqual(await namesIn(format, file, names.length), names, `${name}, ${format}`);
+          }
+          assert.deepStrictEqual(await rowsIn(format, file, readAs), expected[format] ?? rows, `${name}, ${format}`);
+        }
+      }
+    });
+
+    test("SQLite's names stay apart without regard to case, and the first field keeps its own (#306)", async () => {
+      const { sqliteColumnNames } = sqliteExporter;
+      assert.deepStrictEqual(sqliteColumnNames(["id", "ID"]), ["id", "ID_2"]);
+      // Never a name that another field has, in any case
+      assert.deepStrictEqual(sqliteColumnNames(["id", "ID", "Id", "id_2"]), ["id", "ID_3", "Id_4", "id_2"]);
+      assert.deepStrictEqual(sqliteColumnNames(["a", "A", "A_2"]), ["a", "A_3", "A_2"]);
+      assert.deepStrictEqual(sqliteColumnNames(["a_2", "A_2", "a", "A"]), ["a_2", "A_2_2", "a", "A_3"]);
+      // Only A to Z are the same in both cases to SQLite, and names that don't clash never change
+      const apart = ["Å", "å", "É", "é", "x", "x ", 'x"', "", "K", "\u212a"];
+      assert.deepStrictEqual(sqliteColumnNames(apart), apart);
+
+      // SQLite itself agrees
+      const names = ["id", "ID", "Id", "id_2", "Å", "å", "K", "\u212a"];
+      const row = [1, "two", 3.5, null, "five", "six", "seven", "eight"];
+      const qvd = path.join(outputDir, "case-clash.qvd");
+      await new QvdDataFrame([row], names).toQvd(qvd, { allowedDir: outputDir });
+      const file = await exportQvd(qvd, "sqlite");
+      assert.deepStrictEqual(await namesIn("sqlite", file), ["id", "ID_3", "Id_4", "id_2", "Å", "å", "K", "\u212a"]);
+      assert.deepStrictEqual(querySqlite(file, "SELECT * FROM data"), [row]);
+    });
+
+    test("Avro writes a field with a whole number that its long can't take as doubles, exactly (#306)", async () => {
+      const farthest = Number.MAX_SAFE_INTEGER;
+      const columns = {
+        Most: [farthest, 1, 2],
+        Least: [3, -farthest, 4],
+        WithNull: [5, null, farthest],
+        WithDecimal: [farthest, 0.5, 6],
+        WithText: [farthest, "text", 7],
+        // Negative numbers avsc's long writes as positive ones
+        Negative: [-(2 ** 52) - 1, 8, 9],
+        MostNegative: [10, -(farthest - 1), 11],
+        // The farthest that stay whole numbers
+        Within: [farthest - 1, -(2 ** 52), 12],
+        Lowest: [-(2 ** 52), 13, 14],
+      };
+      const names = Object.keys(columns);
+      const rows = [0, 1, 2].map((r) => names.map((name) => columns[name][r]));
+      const qvd = path.join(outputDir, "farthest.qvd");
+      await new QvdDataFrame(rows, names).toQvd(qvd, { allowedDir: outputDir });
+
+      const { fileSchema, records } = await decodeAvro(fs.readFileSync(await exportQvd(qvd, "avro")));
+
+      assert.deepStrictEqual(Object.fromEntries(fileSchema.fields.map(({ name, type }) => [name, type])), {
+        Most: "double",
+        Least: "double",
+        WithNull: ["null", "double"],
+        WithDecimal: "double",
+        WithText: "string",
+        Negative: "double",
+        MostNegative: "double",
+        Within: "long",
+        Lowest: "long",
+      });
+      assert.deepStrictEqual(
+        records.map((record) => names.map((name) => record[name])),
+        rows.map((row) => row.map((value, c) => (names[c] === "WithText" ? String(value) : value)))
+      );
+    });
+
+    test("A field stays whole numbers in Avro only for those that avsc writes exactly (#306)", () => {
+      const long = avro.Type.forSchema("long");
+      // Decoded here, as avsc's own reader could share a fault with its writer: seven bits
+      // a byte, the lowest first, the sign in the last bit
+      const decoded = (bytes) => {
+        const bits = bytes.reduceRight((all, byte) => (all << 7n) | BigInt(byte & 0x7f), 0n);
+        return (bits >> 1n) ^ -(bits & 1n);
+      };
+      const { emptyColumnType, takeColumnValue } = columnTypes;
+      const fits = (value) => {
+        const type = emptyColumnType();
+        takeColumnValue(type, value);
+        return type.fitsAvroLong;
+      };
+      const most = Number.MAX_SAFE_INTEGER - 1;
+      for (const value of [0, -1, 2 ** 31, -(2 ** 31) - 1, 2 ** 52 + 1, most - 1, most, -(2 ** 52) + 1, -(2 ** 52)]) {
+        assert.ok(fits(value), String(value));
+        assert.strictEqual(decoded(long.toBuffer(value)), BigInt(value));
+      }
+      for (const value of [-(2 ** 52) - 1, -(2 ** 52) - 2, -most, most + 1, -most - 1]) {
+        assert.ok(!fits(value), String(value));
+      }
+    });
+
     test("An XML name keeps text that looks encoded apart from an encoded character", () => {
       assert.strictEqual(xmlExporter.xmlElementName("_x0020_"), "_x005F_x0020_");
       assert.strictEqual(xmlExporter.xmlElementName(" "), "_x0020_");
       assert.strictEqual(xmlExporter.xmlElementName("a:b"), "a_x003A_b");
       assert.strictEqual(xmlExporter.xmlElementName("ok-1.x"), "ok-1.x");
+    });
+
+    test("XML writes fields named as xml-js's own keys like any other (#306)", async () => {
+      // Read by xml-js's list form, in which a name is a value and never a key
+      const recordsOf = (text) =>
+        xmljs
+          .xml2js(text, { compact: false })
+          .elements.find(({ name }) => name === "data")
+          .elements.map(({ elements }) =>
+            elements.map(({ name, attributes, elements: inside }) => [
+              name,
+              attributes?.nil === "true" ? null : (inside ?? []).map(({ type, text }) => `${type}: ${text}`).join(),
+            ])
+          );
+      // Those its compact form takes for something else, and those its code or a plain
+      // object trips over
+      const names = ["_text", "_comment", "_cdata", "_doctype", "_declaration", "_instruction", "_attributes", "hasOwnProperty", "__proto__"];
+      const values = names.map((name) => `the value of ${name}`);
+      const qvd = path.join(outputDir, "reserved.qvd");
+      await new QvdDataFrame([values, names.map(() => null)], names).toQvd(qvd, { allowedDir: outputDir });
+
+      assert.deepStrictEqual(recordsOf(fs.readFileSync(await exportQvd(qvd, "xml"), "utf8")), [
+        names.map((name, i) => [name, `text: ${values[i]}`]),
+        names.map((name) => [name, null]),
+      ]);
+
+      // Keys that a row given in an array has beyond the columns
+      const rows = [{ Id: 1 }, Object.fromEntries([["Id", 2], ...names.map((name, i) => [name, values[i]])])];
+      assert.deepStrictEqual(recordsOf(await exportText(xmlExporter.exportToXML, rows, "reserved-extra.xml")), [
+        [["Id", "text: 1"]],
+        [["Id", "text: 2"], ...names.map((name, i) => [name, `text: ${values[i]}`])],
+      ]);
+    });
+
+    test("XML values read back as they were, with text that looks escaped and carriage returns too (#306)", async () => {
+      /**
+       * The text of each element within a record, as a parser that follows XML 1.0 reads it
+       * @param {string} text - The document
+       * @returns {Array<string>} The texts, in order
+       */
+      const textsIn = (text) => {
+        const texts = [];
+        let current = "";
+        const parser = new SaxesParser();
+        parser.on("opentag", () => (current = ""));
+        parser.on("text", (part) => (current += part));
+        parser.on("closetag", ({ name }) => name === "Value" && texts.push(current));
+        parser.write(text).close();
+        return texts;
+      };
+      // The parser does as the standard says: it turns a plain carriage return into a line
+      // feed, keeps one given by reference, and unescapes once
+      assert.deepStrictEqual(
+        textsIn("<r><Value>a\r\nb\rc</Value><Value>a&#xD;\nb&#xD;c</Value><Value>&amp;amp;</Value></r>"),
+        ["a\nb\nc", "a\r\nb\rc", "&amp;"]
+      );
+
+      const values = [
+        "A &amp; B",
+        "&amp;lt;",
+        "&amp;amp;",
+        "&lt;b&gt;",
+        "&#xD;",
+        "a & b &",
+        "a\r\nb",
+        "a\rb",
+        "\r",
+        "a\nb",
+        "a\tb",
+        "  both ends  ",
+        "]]>",
+        "<b>\"quoted\" 'too'</b>",
+        "",
+      ];
+      const text = await exportText(xmlExporter.exportToXML, values.map((value) => ({ Value: value })), "values.xml");
+      assert.deepStrictEqual(textsIn(text), values);
+      assert.ok(text.includes("<Value>A &amp;amp; B</Value>"));
+      assert.ok(text.includes("<Value>a&#xD;\nb</Value>"));
     });
 
     test("XML gives each column an element of its own, and writes a row's own keys only", async () => {
