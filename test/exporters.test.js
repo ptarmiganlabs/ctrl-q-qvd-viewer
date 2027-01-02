@@ -7,6 +7,7 @@ const esbuild = require("esbuild");
 const ExcelJS = require("exceljs");
 const Papa = require("papaparse");
 const { DatabaseSync } = require("node:sqlite");
+const zlib = require("node:zlib");
 const yaml = require("js-yaml");
 const xmljs = require("xml-js");
 const { buildOptions } = require("../esbuild.js");
@@ -231,6 +232,20 @@ function makeDateRows() {
 function excelValue(cell) {
   const value = cell.value;
   return value?.richText ? value.richText.map((run) => run.text).join("") : value;
+}
+
+/**
+ * The XML of an Excel file's first sheet as it was written, which ExcelJS gives decoded
+ * @param {string} filePath - File path
+ * @returns {string} The XML
+ */
+function sheetXml(filePath) {
+  const zip = fs.readFileSync(filePath);
+  // The entry's name follows the 30 bytes of its header, and its data the name and extra field
+  const name = zip.indexOf("xl/worksheets/sheet1.xml");
+  const header = name - 30;
+  const data = name + zip.readUInt16LE(header + 26) + zip.readUInt16LE(header + 28);
+  return zlib.inflateRawSync(zip.subarray(data)).toString("utf8");
 }
 
 /**
@@ -1028,6 +1043,39 @@ suite("Exporter Test Suite", () => {
       // written as a formula's result, and empty text would read back as no value
       assert.deepStrictEqual(value, { richText: [{ text }] }, JSON.stringify(text));
     });
+  });
+
+  test("Excel export - characters XML can't hold come back, and so does text that looks like their codes (#302)", async () => {
+    const filePath = path.join(outputDir, "characters.xlsx");
+    // Each text, and what the file has for it
+    const written = [
+      ["bell\u0007", "bell_x0007_"],
+      ["\u0000\u0008\u000b\u000c\u000e\u001f\u007f", "_x0000__x0008__x000B__x000C__x000E__x001F__x007F_"],
+      ["\ufffe and \uffff", "_xFFFE_ and _xFFFF_"],
+      // XML-encoded names, as SharePoint and .NET write them, are text like any other
+      ["Order_x0020_Date", "Order_x005F_x0020_Date"],
+      ["_x000d_", "_x005F_x000d_"],
+      ["_x0041_x0042_", "_x005F_x0041_x005F_x0042_"],
+      // The code of the character after it would end what the text starts
+      ["_x0041\u0007", "_x005F_x0041_x0007_"],
+      // None of these needs anything
+      ["a_x_b, _x41_, _xyz0_ and x0041_", "a_x_b, _x41_, _xyz0_ and x0041_"],
+      ["tab\tand\nline", "tab\tand\nline"],
+      ["\ud83d\ude00 \ufffd \u0085", "\ud83d\ude00 \ufffd \u0085"],
+    ];
+    const rows = written.map(([text], i) => ({ "na\u0007me": text, n: i }));
+
+    await excelExporter.exportToExcel(rows, filePath);
+    const [{ rows: cells }] = await readExcel(filePath);
+    assert.deepStrictEqual(
+      cells.map((row) => row.map(([value]) => value)),
+      [["na\u0007me", "n"], ...rows.map(Object.values)]
+    );
+
+    assert.deepStrictEqual(
+      [...sheetXml(filePath).matchAll(/<t(?: [^>]*)?>([^<]*)<\/t>/g)].map(([, text]) => text),
+      ["na_x0007_me", "n", ...written.map(([, text]) => text)]
+    );
   });
 
   test("Excel export - rows past what a sheet holds go on further sheets, each with the header row", async () => {
@@ -3043,8 +3091,6 @@ suite("Exporter Test Suite", () => {
         qvs: asText(AWKWARD_ROWS, ""),
         // XML can't hold a control character
         xml: asText(AWKWARD_ROWS, null).map((row) => row.map((value) => value?.replace("\u0007", "\ufffd") ?? null)),
-        // A known gap: Excel's loses the control character, though the format can hold it
-        xlsx: AWKWARD_ROWS.map((row) => row.map((value) => (value === "bell\u0007" ? "bell" : value))),
       };
       for (const format of ["csv", "json", "yaml", "xml", "xlsx", "parquet", "arrow", "avro", "sqlite", "sql", "qvs"]) {
         const rows = await rowsIn(format, await exportQvd(awkwardQvd, format));
