@@ -2983,19 +2983,20 @@ suite("Exporter Test Suite", () => {
      * The field names a file holds, in its order
      * @param {string} format - The format
      * @param {string} file - The file
+     * @param {number} [count] - How many fields it has
      * @returns {Promise<Array<string>>} The names
      */
-    async function namesIn(format, file) {
+    async function namesIn(format, file, count = AWKWARD_NAMES.length) {
       const text = () => fs.readFileSync(file, "utf8");
       switch (format) {
         case "csv":
           return Papa.parse(text()).data[0];
         case "json":
-          return [...text().matchAll(/^ {6}("(?:[^"\\]|\\.)*"):/gm)].map((m) => JSON.parse(m[1])).slice(0, AWKWARD_NAMES.length);
+          return [...text().matchAll(/^ {6}("(?:[^"\\]|\\.)*"):/gm)].map((m) => JSON.parse(m[1])).slice(0, count);
         case "yaml":
           return [...text().matchAll(/^[- ] ('[^']*'|"[^"]*"|[^:\n]+):/gm)]
             .map((m) => yaml.load(m[1]))
-            .slice(0, AWKWARD_NAMES.length)
+            .slice(0, count)
             .map(String);
         case "xlsx": {
           const workbook = new ExcelJS.Workbook();
@@ -3028,14 +3029,15 @@ suite("Exporter Test Suite", () => {
      * script hold only text, so a number is its digits there
      * @param {string} format - The format
      * @param {string} file - The file
+     * @param {Array<string>} [names] - Its fields
      * @returns {Promise<Array<Array<*>>>} The rows
      */
-    async function rowsIn(format, file) {
+    async function rowsIn(format, file, names = AWKWARD_NAMES) {
       const text = () => fs.readFileSync(file, "utf8");
-      const ofAwkward = (row) => AWKWARD_NAMES.map((name) => row[name]);
+      const valuesOf = (row) => names.map((name) => row[name]);
       const ofDatabase = (db, table) => {
         try {
-          return db.prepare(`SELECT * FROM ${table}`).all().map(ofAwkward);
+          return db.prepare(`SELECT * FROM ${table}`).all().map(valuesOf);
         } finally {
           db.close();
         }
@@ -3044,14 +3046,14 @@ suite("Exporter Test Suite", () => {
         case "csv":
           return Papa.parse(text()).data.slice(1);
         case "json":
-          return JSON.parse(text()).data.map(ofAwkward);
+          return JSON.parse(text()).data.map(valuesOf);
         case "yaml":
-          return yaml.load(text()).map(ofAwkward);
+          return yaml.load(text()).map(valuesOf);
         case "xml": {
           // Blank text is kept, which xml-js otherwise drops
           const { record } = xmljs.xml2js(text(), { compact: true, captureSpacesBetweenElements: true }).data;
           return record.map((row) =>
-            AWKWARD_NAMES.map((name) => {
+            names.map((name) => {
               const element = row[xmlExporter.xmlElementName(name)];
               return element._attributes?.nil === "true" ? null : element._text ?? "";
             })
@@ -3060,9 +3062,15 @@ suite("Exporter Test Suite", () => {
         case "xlsx":
           return (await readExcel(file))[0].rows.slice(1).map((cells) => cells.map(([value]) => value));
         case "parquet":
-          return (await readParquet(file)).rows.map(ofAwkward);
-        case "arrow":
-          return readArrow(file).rows.map((row) => ofAwkward(row).map((v) => (typeof v === "bigint" ? Number(v) : v)));
+          return (await readParquet(file)).rows.map(valuesOf);
+        case "arrow": {
+          // By place: a row as Arrow's toJSON() gives it has no field named __proto__
+          const table = arrow.tableFromIPC(fs.readFileSync(file));
+          const vectors = names.map((_, c) => table.getChildAt(c));
+          return Array.from({ length: table.numRows }, (_, r) =>
+            vectors.map((vector) => (typeof vector.get(r) === "bigint" ? Number(vector.get(r)) : vector.get(r)))
+          );
+        }
         case "avro": {
           const { fileSchema, records } = await decodeAvro(fs.readFileSync(file));
           return records.map((record) => fileSchema.fields.map(({ name }) => record[name]));
@@ -3161,6 +3169,35 @@ suite("Exporter Test Suite", () => {
       // A character XML 1.0 can't hold, even as a reference, is the replacement character
       assert.strictEqual(records[0].it_x0027_s._text, "bell�");
       assert.ok(!text.includes("\u0007"));
+    });
+
+    test("A field named __proto__ is a field like any other in every format (#306)", async () => {
+      // In the middle, before an integer-like name, and first
+      const cases = {
+        text: { names: ["Id", "__proto__", "2019"], rows: [[1, "one", 7], [2, null, 8], [3, "it's", 9]] },
+        numbers: { names: ["__proto__", "Id"], rows: [[10, "a"], [20.5, "b"], [30, "c"]] },
+      };
+      for (const [name, { names, rows }] of Object.entries(cases)) {
+        const qvd = path.join(outputDir, `proto-${name}.qvd`);
+        await new QvdDataFrame(rows, names).toQvd(qvd, { allowedDir: outputDir });
+        const asText = (ofNull) => rows.map((row) => row.map((value) => (value === null ? ofNull : String(value))));
+        const expected = { csv: asText(""), qvs: asText(""), xml: asText(null) };
+        for (const format of ["csv", "json", "yaml", "xml", "xlsx", "parquet", "arrow", "avro", "sqlite", "sql", "qvs"]) {
+          const file = await exportQvd(qvd, format);
+          let readAs = names;
+          if (format === "xml" || format === "avro") {
+            // Neither xml-js nor avsc can give back a field of this name: they are given
+            // the file with another in its place, as long as it
+            const bytes = fs.readFileSync(file, "latin1");
+            assert.ok(bytes.includes("__proto__"), `${name}, ${format}`);
+            fs.writeFileSync(file, bytes.replaceAll("__proto__", "__prote__"), "latin1");
+            readAs = names.map((field) => field.replace("__proto__", "__prote__"));
+          } else {
+            assert.deepStrictEqual(await namesIn(format, file, names.length), names, `${name}, ${format}`);
+          }
+          assert.deepStrictEqual(await rowsIn(format, file, readAs), expected[format] ?? rows, `${name}, ${format}`);
+        }
+      }
     });
 
     test("SQLite's names stay apart without regard to case, and the first field keeps its own (#306)", async () => {

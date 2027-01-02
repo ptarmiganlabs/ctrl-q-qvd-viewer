@@ -147,6 +147,21 @@ function xmlText(text) {
 }
 
 /**
+ * Set an element of a record. Setting __proto__ would set no key, so that one is defined (#306)
+ * @param {Object} record - The record, changed in place
+ * @param {string} element - The element's name
+ * @param {Object} content - What it holds, as xml-js's compact form has it
+ * @returns {void}
+ */
+function setElement(record, element, content) {
+  if (element === "__proto__") {
+    Object.defineProperty(record, element, { value: content, enumerable: true, configurable: true, writable: true });
+  } else {
+    record[element] = content;
+  }
+}
+
+/**
  * A row as xml-js's compact form of its record element
  * @param {Object} row - Row object
  * @param {Array<{key: string, element: string}>} elements - Each column and its element's
@@ -163,11 +178,11 @@ function toRecord(row, elements) {
     }
     const value = row[key];
     if (value === null || value === undefined) {
-      record[element] = { _attributes: { nil: "true" } };
+      setElement(record, element, { _attributes: { nil: "true" } });
     } else if (typeof value === "object" && value instanceof Date) {
-      record[element] = { _text: value.toISOString() };
+      setElement(record, element, { _text: value.toISOString() });
     } else {
-      record[element] = { _text: xmlText(String(value)) };
+      setElement(record, element, { _text: xmlText(String(value)) });
     }
   }
   return record;

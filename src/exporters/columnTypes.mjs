@@ -135,10 +135,8 @@ export function finishColumnType(typeInfo) {
  * @returns {Promise<Object<string, ColumnType>>} Each column's type information
  */
 export async function scanColumnTypes(rows, columnNames) {
-  const columnTypes = {};
-  for (const key of columnNames) {
-    columnTypes[key] = emptyColumnType();
-  }
+  // Not set one by one, as setting a column named __proto__ would set none (#306)
+  const columnTypes = Object.fromEntries(columnNames.map((key) => [key, emptyColumnType()]));
 
   const rowsPerYield = Math.max(1, Math.floor(CELLS_PER_YIELD / Math.max(1, columnNames.length)));
   for (let i = 0; i < rows.length; i++) {

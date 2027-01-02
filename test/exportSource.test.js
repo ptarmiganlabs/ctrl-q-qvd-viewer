@@ -253,6 +253,35 @@ suite("Export Source Test Suite", function () {
     }
   });
 
+  test("A QVD source gives a field named __proto__ as any other, in its place (#306)", async () => {
+    const file = path.join(dir, "proto.qvd");
+    const day = (i) => new QvdDual(43831 + i, new Date(Date.UTC(2020, 0, 1 + i)).toISOString().slice(0, 10));
+    await new QvdDataFrame(
+      Array.from({ length: 20 }, (_, i) => [i, i % 7 === 0 ? null : day(i), `text ${i}`]),
+      ["Id", "__proto__", "Text"]
+    ).toQvd(file, { allowedDir: dir });
+    for (const dates of [false, true]) {
+      const expected = await exportedRows(file, 0, dates);
+      assert.strictEqual(expected[1].__proto__ instanceof Date, dates);
+      const source = await exportSource.openQvdSource(file, { dates, pageRows: 6 });
+      try {
+        const { rows } = await allRows(source, 7);
+        assert.deepStrictEqual(rows, expected);
+        assert.ok(rows.every((row) => Object.keys(row).join() === "Id,__proto__,Text"));
+        const types = await source.columnTypes();
+        assert.deepStrictEqual(Object.keys(types), ["Id", "__proto__", "Text"]);
+        assert.deepStrictEqual(types, await columnTypes.scanColumnTypes(rows, source.columns));
+        assert.strictEqual(Object.getOwnPropertyDescriptor(types, "__proto__").value.hasDate, dates);
+        // The one key an exporter asks for
+        for await (const [row] of source.chunks(20, { keys: ["__proto__"] })) {
+          assert.deepStrictEqual(Object.entries(row), [["__proto__", null]]);
+        }
+      } finally {
+        await source.close();
+      }
+    }
+  });
+
   test("The crafted file holds what the census is meant to tell apart", async () => {
     const source = await exportSource.openQvdSource(crafted, { dates: true });
     try {

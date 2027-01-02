@@ -3,7 +3,7 @@ import { createWriteStream } from 'fs';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { rowsPerChunk } from '../memoryGuard.mjs';
-import { sourceOf } from '../exportSource.mjs';
+import { rowMaker, sourceOf } from '../exportSource.mjs';
 import { writeFileAtomicallyByPath } from './atomicWrite.mjs';
 import { isMissing, isTextColumn } from './columnTypes.mjs';
 import { DAY_MS, naiveDateText } from './naiveDates.mjs';
@@ -168,13 +168,15 @@ export async function exportToAvro(data, filePath, options = {}) {
       { logicalTypes: LOGICAL_TYPES }
     );
 
+    const newRecord = rowMaker(avroNames);
+
     // Rows as the schema expects them, produced as the encoder asks for them
     async function* processedRows() {
       for await (const rows of source.chunks(chunkRows)) {
         for (const row of rows) {
           // Convert dates to timestamps and ensure type compatibility. Use the
           // schema's columns, so a missing value becomes null and an extra one is left out
-          const processedRow = {};
+          const processedRow = newRecord();
           columnNames.forEach((key, c) => {
             const value = row[key];
             const typeInfo = columnTypes[key];

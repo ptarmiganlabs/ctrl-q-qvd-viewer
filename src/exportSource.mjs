@@ -57,6 +57,20 @@ import { fileVersion, headerOf } from "./qvdReader.mjs";
  */
 
 /**
+ * What makes the empty objects that rows are built in, a key set at a time
+ *
+ * Setting __proto__ on an object without that key sets no key at all, so a field of that
+ * name would be lost (#306). With one among them, each object is made with every key there
+ * already, null, and in their order, which setting a key then keeps.
+ * @param {Array<string>} keys - The keys that will be set
+ * @returns {function(): Object} Makes such an object: an empty one, unless __proto__ is
+ *   among the keys
+ */
+export function rowMaker(keys) {
+  return keys.includes("__proto__") ? () => Object.fromEntries(keys.map((key) => [key, null])) : () => ({});
+}
+
+/**
  * Whether these rows hold a timestamp: a Date with its time of day, rather than a
  * CalendarDate, a date alone. Every cell is looked at until one is found, so this
  * yields to the event loop as it goes.
@@ -368,7 +382,7 @@ export async function openQvdSource(
         }
         await unchanged();
 
-        const types = {};
+        const types = [];
         const kinds = [];
         let timestamps = false;
         fields.forEach(({ name }, f) => {
@@ -387,10 +401,10 @@ export async function openQvdSource(
             });
             timestamps ||= dateColumn.timestamps;
           }
-          types[name] = finishColumnType(type);
+          types.push([name, finishColumnType(type)]);
           kinds.push(holdsDates ? (dateColumn.timestamps ? Date : CalendarDate) : null);
         });
-        return { types, kinds, timestamps };
+        return { types: Object.fromEntries(types), kinds, timestamps };
       });
 
     const censusOf = () => {
@@ -420,6 +434,7 @@ export async function openQvdSource(
           .map((field, f) => ({ ...field, cell: cellMaker(kinds[f]) }))
           .filter(({ name }) => !wanted || wanted.includes(name));
         const names = picked.map(({ name }) => name);
+        const newRow = rowMaker(names);
         const cells = picked.map(({ cell }) => cell);
         // A code past a field's distinct values is a null, as the census takes it
         const counts = picked.map(({ symbols }) => symbols);
@@ -445,7 +460,7 @@ export async function openQvdSource(
         })) {
           const pageLength = columns[0]?.codes.length ?? 0;
           for (let i = 0; i < pageLength; i++) {
-            const row = {};
+            const row = newRow();
             for (let f = 0; f < names.length; f++) {
               const { codes, symbols } = columns[f];
               const code = codes[i];
