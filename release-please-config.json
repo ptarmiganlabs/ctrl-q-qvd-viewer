@@ -34,6 +34,11 @@
       "hidden": false
     },
     {
+      "type": "perf",
+      "section": "Performance Improvements",
+      "hidden": false
+    },
+    {
       "type": "docs",
       "section": "Documentation",
       "hidden": false
