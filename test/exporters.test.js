@@ -3163,6 +3163,27 @@ suite("Exporter Test Suite", () => {
       assert.ok(!text.includes("\u0007"));
     });
 
+    test("SQLite's names stay apart without regard to case, and the first field keeps its own (#306)", async () => {
+      const { sqliteColumnNames } = sqliteExporter;
+      assert.deepStrictEqual(sqliteColumnNames(["id", "ID"]), ["id", "ID_2"]);
+      // Never a name that another field has, in any case
+      assert.deepStrictEqual(sqliteColumnNames(["id", "ID", "Id", "id_2"]), ["id", "ID_3", "Id_4", "id_2"]);
+      assert.deepStrictEqual(sqliteColumnNames(["a", "A", "A_2"]), ["a", "A_3", "A_2"]);
+      assert.deepStrictEqual(sqliteColumnNames(["a_2", "A_2", "a", "A"]), ["a_2", "A_2_2", "a", "A_3"]);
+      // Only A to Z are the same in both cases to SQLite, and names that don't clash never change
+      const apart = ["Å", "å", "É", "é", "x", "x ", 'x"', "", "K", "\u212a"];
+      assert.deepStrictEqual(sqliteColumnNames(apart), apart);
+
+      // SQLite itself agrees
+      const names = ["id", "ID", "Id", "id_2", "Å", "å", "K", "\u212a"];
+      const row = [1, "two", 3.5, null, "five", "six", "seven", "eight"];
+      const qvd = path.join(outputDir, "case-clash.qvd");
+      await new QvdDataFrame([row], names).toQvd(qvd, { allowedDir: outputDir });
+      const file = await exportQvd(qvd, "sqlite");
+      assert.deepStrictEqual(await namesIn("sqlite", file), ["id", "ID_3", "Id_4", "id_2", "Å", "å", "K", "\u212a"]);
+      assert.deepStrictEqual(querySqlite(file, "SELECT * FROM data"), [row]);
+    });
+
     test("An XML name keeps text that looks encoded apart from an encoded character", () => {
       assert.strictEqual(xmlExporter.xmlElementName("_x0020_"), "_x005F_x0020_");
       assert.strictEqual(xmlExporter.xmlElementName(" "), "_x0020_");
